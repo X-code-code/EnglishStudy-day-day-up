@@ -1,0 +1,23 @@
+[project]
+name = "vocab-extractor"
+version = "0.1.0"
+description = "Extract color-marked vocabulary from photos/scans and generate a study wordbook"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = [
+    "openai>=1.50.0",
+    "pillow>=10.4.0",
+    "python-dotenv>=1.0.1",
+    "requests>=2.32.0",
+]
+
+[project.scripts]
+vocab-extract = "vocab_extractor.cli:main"
+vocab-setup-dict = "vocab_extractor.ecdict_setup:main"
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["src/vocab_extractor"]
