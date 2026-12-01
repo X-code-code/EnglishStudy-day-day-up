@@ -16,7 +16,7 @@ from PIL import Image, ImageOps
 
 from .cleaner import clean_and_deduplicate
 from .cli import resolve_output_path
-from .config import load_config, save_env_settings
+from .config import PLACEHOLDER_API_KEY, load_config, save_env_settings
 from .dictionary import DictionaryService
 from .ecdict_setup import setup_ecdict
 from .exporter import VocabRecord, format_wordbook_txt, save_wordbook_txt
@@ -72,6 +72,7 @@ class VocabExtractorApp(ctk.CTk):
         self._detect_seq: int = 0
         self._detect_debounce_id: str | None = None
         self._last_checked_key: str = ""
+        self._in_flight_detect: tuple[str, str] | None = None
         self._detected_models_cache: dict[str, list[str]] = {}
         self._ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
         self._poll_job_id: str | None = None
@@ -381,11 +382,10 @@ class VocabExtractorApp(ctk.CTk):
             border_color=BORDER_SUBTLE,
         )
         saved_bailian_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
-        if saved_bailian_key and saved_bailian_key != "你的阿里云百炼API_KEY":
+        if saved_bailian_key and saved_bailian_key != PLACEHOLDER_API_KEY:
             self.api_key_entry.insert(0, saved_bailian_key)
         self.api_key_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6))
         self.api_key_entry.bind("<KeyRelease>", self._on_api_key_edited)
-        self.api_key_entry.bind("<FocusOut>", self._on_api_key_commit)
         self.api_key_entry.bind("<Return>", self._on_api_key_commit)
 
         self.toggle_key_btn = ctk.CTkButton(
@@ -719,11 +719,25 @@ class VocabExtractorApp(ctk.CTk):
     def _on_theme_change(self, val: str) -> None:
         ctk.set_appearance_mode("dark" if val == "深色" else "light")
 
+    def _cancel_detect_debounce(self) -> None:
+        if self._detect_debounce_id is not None:
+            try:
+                self.after_cancel(self._detect_debounce_id)
+            except tk.TclError:
+                pass
+            self._detect_debounce_id = None
+
     def _on_provider_change(self, _val: str) -> None:
         self._sync_provider_ui()
         self._detect_models(silent_if_empty=True)
 
     def _sync_provider_ui(self) -> None:
+        # Invalidate any in-flight detection from a previous provider and reset button state
+        self._cancel_detect_debounce()
+        self._detect_seq += 1
+        self._in_flight_detect = None
+        self.detect_models_btn.configure(state="normal", text="检测")
+
         provider = self._current_provider()
         if provider == "bailian":
             cached = self._detected_models_cache.get("bailian") or BAILIAN_MODELS
@@ -763,15 +777,12 @@ class VocabExtractorApp(ctk.CTk):
     def _on_api_key_edited(self, _event=None) -> None:
         if self._current_provider() != "bailian":
             return
-        if self._detect_debounce_id is not None:
-            try:
-                self.after_cancel(self._detect_debounce_id)
-            except tk.TclError:
-                pass
-            self._detect_debounce_id = None
+        self._cancel_detect_debounce()
 
         key = self.api_key_entry.get().strip()
-        if len(key) >= 12 and key != "你的阿里云百炼API_KEY" and key != self._last_checked_key:
+        if key != self._last_checked_key:
+            self._detected_models_cache.pop("bailian", None)
+        if len(key) >= 12 and key != PLACEHOLDER_API_KEY and key != self._last_checked_key:
             self._detect_debounce_id = self.after(
                 800, lambda: self._detect_models(silent_if_empty=True)
             )
@@ -779,14 +790,9 @@ class VocabExtractorApp(ctk.CTk):
     def _on_api_key_commit(self, _event=None) -> None:
         if self._current_provider() != "bailian":
             return
-        if self._detect_debounce_id is not None:
-            try:
-                self.after_cancel(self._detect_debounce_id)
-            except tk.TclError:
-                pass
-            self._detect_debounce_id = None
+        self._cancel_detect_debounce()
         key = self.api_key_entry.get().strip()
-        if len(key) >= 12 and key != "你的阿里云百炼API_KEY" and key != self._last_checked_key:
+        if len(key) >= 12 and key != PLACEHOLDER_API_KEY and key != self._last_checked_key:
             self._detect_models(silent_if_empty=True)
 
     def _detect_models(self, silent_if_empty: bool = False, force: bool = False) -> None:
@@ -794,7 +800,7 @@ class VocabExtractorApp(ctk.CTk):
         key = self.api_key_entry.get().strip()
 
         if provider == "bailian":
-            if not key or key == "你的阿里云百炼API_KEY":
+            if not key or key == PLACEHOLDER_API_KEY:
                 if not silent_if_empty:
                     self.model_status_label.configure(
                         text="请先在上方填入阿里云百炼 API Key",
@@ -811,8 +817,12 @@ class VocabExtractorApp(ctk.CTk):
             base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").strip()
             key = os.getenv("OLLAMA_API_KEY", "ollama").strip() or "ollama"
 
+        if not force and self._in_flight_detect == (provider, key):
+            return
+
         self._detect_seq += 1
         seq = self._detect_seq
+        self._in_flight_detect = (provider, key)
         self.detect_models_btn.configure(state="disabled", text="...")
         self.model_status_label.configure(
             text="正在检测可用模型..." if provider == "bailian" else "正在连接本地 Ollama 检测已装模型...",
@@ -839,6 +849,10 @@ class VocabExtractorApp(ctk.CTk):
                 def on_err() -> None:
                     if seq != self._detect_seq or self._current_provider() != provider:
                         return
+                    self._in_flight_detect = None
+                    if provider == "bailian":
+                        self._detected_models_cache.pop("bailian", None)
+                        self._last_checked_key = ""
                     self.detect_models_btn.configure(state="normal", text="检测")
                     self.model_status_label.configure(text=f"✗ {friendly}", text_color=DANGER_FG)
                     self._log(f"[模型检测] {provider}: {friendly}")
@@ -849,6 +863,7 @@ class VocabExtractorApp(ctk.CTk):
             def on_ok() -> None:
                 if seq != self._detect_seq or self._current_provider() != provider:
                     return
+                self._in_flight_detect = None
                 self.detect_models_btn.configure(state="normal", text="检测")
                 if provider == "bailian":
                     self._last_checked_key = key
@@ -1106,7 +1121,7 @@ class VocabExtractorApp(ctk.CTk):
             "ONLINE_FALLBACK": "false" if self.offline_var.get() else "true",
         }
         key = self.api_key_entry.get().strip()
-        if key and key != "你的阿里云百炼API_KEY":
+        if key and key != PLACEHOLDER_API_KEY:
             updates["DASHSCOPE_API_KEY"] = key
         if provider == "bailian" and model:
             updates["DASHSCOPE_MODEL"] = model
@@ -1130,7 +1145,7 @@ class VocabExtractorApp(ctk.CTk):
         key = self.api_key_entry.get().strip()
 
         if provider == "bailian":
-            if not key or key == "你的阿里云百炼API_KEY":
+            if not key or key == PLACEHOLDER_API_KEY:
                 messagebox.showwarning(
                     "缺少 API Key",
                     "请先在左侧填入阿里云百炼 API Key，或切换到“本地 Ollama (4060)”离线模式。",

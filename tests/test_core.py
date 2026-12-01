@@ -173,17 +173,23 @@ class TestVocabExtractorCore(unittest.TestCase):
             "qwen-vl-max",
             "qwen-vl-plus",
             "qwen-vl-ocr",
+            "qwen-omni-turbo",
             "qvq-72b-preview",
+            "qwen3-vl-plus",
             "qwen2.5vl:7b",
             "cosyvoice-v1",
         ]
         vision = [m for m in sort_vision_models(raw) if is_vision_model_id(m)]
         self.assertEqual(
-            vision[:4],
-            ["qwen-vl-plus", "qwen-vl-max", "qwen-vl-ocr", "qwen2.5-vl-7b-instruct"],
+            vision[:3],
+            ["qwen-vl-plus", "qwen-vl-max", "qwen2.5-vl-7b-instruct"],
         )
-        self.assertIn("qvq-72b-preview", vision)
+        self.assertIn("qwen3-vl-plus", vision)
         self.assertIn("qwen2.5vl:7b", vision)
+        # Stream-only / non-chat / specialized OCR models excluded
+        self.assertNotIn("qvq-72b-preview", vision)
+        self.assertNotIn("qwen-omni-turbo", vision)
+        self.assertNotIn("qwen-vl-ocr", vision)
         self.assertNotIn("qwen-turbo", vision)
         self.assertNotIn("text-embedding-v3", vision)
         self.assertNotIn("wanx-v1", vision)

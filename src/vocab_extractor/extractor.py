@@ -7,7 +7,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from openai import OpenAI
 
-from .config import AppConfig
+from .config import PLACEHOLDER_API_KEY, AppConfig
 from .image_utils import prepare_image_data_url
 
 
@@ -59,17 +59,19 @@ _NON_CHAT_KEYWORDS = (
     "whisper",
     "bge-",
     "gte-",
+    "omni",     # Bailian qwen-omni requires stream=True
+    "qvq",      # Bailian qvq reasoning models require stream=True
+    "vl-ocr",   # Specialized OCR endpoint, not general JSON instruction chat
 )
 
 _VISION_RE = re.compile(
-    r"(?:^|[-_.:/])(vl|vision|qvq|omni|ocr|llava|pixtral|internvl|minicpm[-_]?v|glm[-_]?4v|gemma3|gpt[-_]?4o|gemini)(?:$|[-_.:/0-9])",
+    r"(?:^|[-_.:/])(vl|vision|llava|pixtral|internvl|minicpm[-_]?v|glm[-_]?4(?:\.\d+)?v|gemma3|gpt[-_]?4o|gemini)(?:$|[-_.:/0-9])",
     re.IGNORECASE,
 )
 
 _PREFERRED_VISION_ORDER = (
     "qwen-vl-plus",
     "qwen-vl-max",
-    "qwen-vl-ocr",
     "qwen2.5-vl-72b-instruct",
     "qwen2.5-vl-7b-instruct",
     "qwen2.5vl:7b",
@@ -123,7 +125,7 @@ def list_available_models(
     Query the provider's OpenAI-compatible `/models` endpoint.
     Returns `(vision_models, all_models)`.
     """
-    if provider == "bailian" and (not api_key or api_key == "你的阿里云百炼API_KEY"):
+    if provider == "bailian" and (not api_key or api_key == PLACEHOLDER_API_KEY):
         raise ValueError("请先填入有效的阿里云百炼 API Key")
 
     client = OpenAI(
@@ -169,7 +171,7 @@ class VisionWordExtractor:
     def __init__(self, config: AppConfig) -> None:
         self.config = config
         if config.provider == "bailian" and (
-            not config.api_key or config.api_key == "你的阿里云百炼API_KEY"
+            not config.api_key or config.api_key == PLACEHOLDER_API_KEY
         ):
             raise ValueError(
                 "尚未配置阿里云百炼 API Key！\n"

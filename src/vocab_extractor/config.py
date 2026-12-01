@@ -7,6 +7,7 @@ from dotenv import load_dotenv
 
 
 PROJECT_ROOT = Path(__file__).resolve().parents[2]
+PLACEHOLDER_API_KEY = "你的阿里云百炼API_KEY"
 
 
 @dataclass(frozen=True)
