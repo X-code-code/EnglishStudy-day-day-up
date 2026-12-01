@@ -8,14 +8,16 @@ dependencies = [
     "customtkinter>=5.2.2",
     "openai>=1.50.0",
     "pillow>=10.4.0",
+    "pyside6-essentials>=6.8.0",
     "python-dotenv>=1.0.1",
+    "qrcode>=8.0",
     "requests>=2.32.0",
 ]
 
 [project.scripts]
 vocab-extract = "vocab_extractor.cli:main"
 vocab-gui = "vocab_extractor.gui:main"
-vocab-app = "vocab_extractor.server:main"
+vocab-app = "vocab_extractor.desktop_app:main"
 vocab-setup-dict = "vocab_extractor.ecdict_setup:main"
 
 [build-system]

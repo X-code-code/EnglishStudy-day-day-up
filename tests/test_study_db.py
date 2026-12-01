@@ -11,6 +11,7 @@ import requests
 from vocab_extractor.book_builder import build_profile_from_sources, parse_ecdict_exchange, parse_ecdict_translation
 from vocab_extractor.ecdict_setup import init_db_from_csv_bytes
 from vocab_extractor.study_db import StudyDB, format_primary_meaning
+from vocab_extractor.sync_service import export_sync_payload, merge_sync_payload
 
 
 SAMPLE_DICT_CSV = """word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange,detail,audio
@@ -117,6 +118,43 @@ class TestStudySystem(unittest.TestCase):
         exam_words = self.db.get_book_words("exam")["items"]
         self.assertEqual(exam_words[0]["sentences"][0]["en"], "We must detect subtle errors.")
         self.assertTrue(exam_words[0]["sentences"][0]["from_exam"])
+
+    def test_bidirectional_lan_sync_merge(self) -> None:
+        self.db.create_book("exam", "试卷生词本", category="exam")
+        self.db.upsert_word_profile(
+            {
+                "word": "humiliate",
+                "display_word": "humiliate",
+                "trans": [{"pos": "vt.", "cn": "羞辱"}],
+            }
+        )
+        self.db.add_word_to_book("exam", "humiliate")
+        self.db.record_word_result("humiliate", "pass_clean", mode="new")
+
+        # Simulate phone sync payload with newer timestamp + new exam word
+        phone_payload = {
+            "books": [{"id": "exam", "name": "试卷生词本", "description": "", "category": "exam", "created_at": "2026-12-01 10:00:00", "updated_at": "2026-12-01 10:00:00"}],
+            "word_profiles": [
+                {"word": "sibling", "display_word": "sibling", "trans": [{"pos": "n.", "cn": "兄弟姊妹"}], "updated_at": "2026-12-01 12:00:00"}
+            ],
+            "book_words": [
+                {"book_id": "exam", "word": "sibling", "order_index": 1, "source_sentence": "My younger siblings.", "source_sentence_cn": "我的弟弟妹妹。", "source_image": "p1.jpg"}
+            ],
+            "user_word_state": [
+                {"word": "humiliate", "status": "mastered", "reps": 5, "lapses": 0, "ease_factor": 2.6, "interval_days": 25.0, "due_at": "2026-12-26 12:00:00", "last_reviewed_at": "2026-12-01 12:00:00", "wrong_count": 0, "in_wrong_book": 0, "starred": 1, "updated_at": "2099-01-01 00:00:00"}
+            ],
+            "daily_logs": [],
+        }
+        stats = merge_sync_payload(self.db, phone_payload)
+        self.assertEqual(stats["merged_words"], 1)
+        self.assertEqual(stats["merged_states"], 1)
+        hum = self.db.get_word_detail("humiliate")
+        self.assertEqual(hum["status"], "mastered")
+        self.assertTrue(hum["starred"])
+        sib = self.db.get_word_detail("sibling")
+        self.assertIsNotNone(sib)
+        exported = export_sync_payload(self.db)
+        self.assertGreaterEqual(len(exported["user_word_state"]), 1)
 
 
 if __name__ == "__main__":

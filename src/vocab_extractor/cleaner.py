@@ -20,6 +20,8 @@ class CleanedCandidate:
     uncertain: bool
     note: str
     source_image: str
+    sentence: str = ""
+    sentence_cn: str = ""
 
 
 def clean_word_text(raw: str) -> str:
@@ -80,6 +82,8 @@ def clean_and_deduplicate(
                 uncertain=mark.uncertain,
                 note=mark.note,
                 source_image=mark.source_image,
+                sentence=mark.sentence,
+                sentence_cn=mark.sentence_cn,
             )
         )
 

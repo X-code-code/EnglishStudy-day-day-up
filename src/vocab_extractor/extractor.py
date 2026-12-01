@@ -20,12 +20,19 @@ SYSTEM_PROMPT = """你是一个精准的外语学习助手，专门从试卷、�
    - 忽略试卷自带的红色印刷题号、纯中文批注、涂改划掉的错字、装饰线条。
 2. 保持原文阅读顺序（从上到下、从左到右；如果是双栏试卷，先完整读完左栏，再读右栏）。
 3. 如果一条连续下划线或一个圈同时覆盖了紧密相连的固定短语（如 "give up"、"in terms of"），作为一个短语条目输出；如果只是相邻但分别画了独立横线/圈的词，则分别输出。
-4. 如果某个词被彩笔压住、模糊或拍摄反光导致你不太确定拼写，依然给出你最合理的猜测，并将 "uncertain" 设为 true，在 "note" 中简短说明原因。
-5. 必须只输出合法的 JSON，不要输出任何额外解释文字。格式如下：
+4. 尽量提取该单词在试卷上所在的完整英文句子到 "sentence"，并给出简洁准确的整句中文翻译到 "sentence_cn"（如果实在找不到完整句子可留空字符串）。
+5. 如果某个词被彩笔压住、模糊或拍摄反光导致你不太确定拼写，依然给出你最合理的猜测，并将 "uncertain" 设为 true，在 "note" 中简短说明原因。
+6. 必须只输出合法的 JSON，不要输出任何额外解释文字。格式如下：
 {
   "items": [
-    {"text": "ubiquitous", "mark_type": "circle", "uncertain": false, "note": ""},
-    {"text": "in terms of", "mark_type": "underline", "uncertain": false, "note": ""}
+    {
+      "text": "ubiquitous",
+      "mark_type": "circle",
+      "uncertain": false,
+      "note": "",
+      "sentence": "Smartphones have become ubiquitous in modern classrooms.",
+      "sentence_cn": "智能手机在现代课堂中已经变得无处不在。"
+    }
   ]
 }
 如果图片中没有任何被彩色笔标记的英文单词，返回 {"items": []}。
@@ -41,6 +48,8 @@ class ExtractedMark:
     uncertain: bool = False
     note: str = ""
     source_image: str = ""
+    sentence: str = ""
+    sentence_cn: str = ""
 
 
 _NON_CHAT_KEYWORDS = (
@@ -227,6 +236,8 @@ class VisionWordExtractor:
                     uncertain=bool(item.get("uncertain", False)),
                     note=str(item.get("note", "")).strip(),
                     source_image=path.name,
+                    sentence=str(item.get("sentence", "")).strip(),
+                    sentence_cn=str(item.get("sentence_cn", "")).strip(),
                 )
             )
         return results

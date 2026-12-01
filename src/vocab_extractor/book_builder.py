@@ -7,7 +7,10 @@ import sqlite3
 from pathlib import Path
 from typing import Any
 
-from .config import PROJECT_ROOT
+from openai import OpenAI
+
+from .config import PLACEHOLDER_API_KEY, PROJECT_ROOT, load_config
+from .dictionary import DictionaryService
 from .study_db import StudyDB, utc_now_iso
 
 
@@ -477,3 +480,104 @@ def ensure_builtin_books(study_db: StudyDB, ecdict_db_path: Path) -> None:
         study_db.set_setting("active_book_id", "zhuan_sheng_ben")
     finally:
         ec_conn.close()
+
+
+def ensure_word_in_study_db(study_db: StudyDB, ecdict_db_path: Path, word: str, online_fallback: bool = True) -> dict[str, Any]:
+    """Ensure a word profile exists in study_db (from ECDICT or online fallback)."""
+    w = word.strip().lower()
+    existing = study_db.get_word_detail(w)
+    if existing and existing.get("trans"):
+        return existing
+
+    ec_row = None
+    if ecdict_db_path.exists():
+        ec_conn = sqlite3.connect(ecdict_db_path)
+        ec_conn.row_factory = sqlite3.Row
+        try:
+            ec_row = ec_conn.execute(
+                "SELECT * FROM stardict WHERE LOWER(word) = ? LIMIT 1",
+                (w,),
+            ).fetchone()
+        finally:
+            ec_conn.close()
+
+    prof = build_profile_from_sources(w, ec_row, None)
+    if not prof["trans"] and online_fallback:
+        svc = DictionaryService(ecdict_db_path, online_fallback=True)
+        try:
+            hit = svc.lookup(w)
+            if hit.translation:
+                prof["trans"] = parse_ecdict_translation(hit.translation)
+            if hit.phonetic and not prof["phonetic_us"]:
+                prof["phonetic_us"] = hit.phonetic
+                prof["phonetic_uk"] = hit.phonetic
+            if hit.example:
+                prof["sentences"] = [{"en": hit.example, "cn": ""}]
+        finally:
+            svc.close()
+
+    study_db.upsert_word_profile(prof)
+    return study_db.get_word_detail(w) or prof
+
+
+def enrich_word_profile_with_ai(study_db: StudyDB, ecdict_db_path: Path, word: str) -> dict[str, Any]:
+    """Use configured Bailian/Ollama LLM to generate missing root mnemonic, sentence, phrases, etc. and cache offline."""
+    detail = ensure_word_in_study_db(study_db, ecdict_db_path, word)
+    cfg = load_config()
+    if cfg.provider == "bailian" and (not cfg.api_key or cfg.api_key == PLACEHOLDER_API_KEY):
+        raise ValueError("尚未配置阿里云百炼 API Key，请在“设置”或“试卷提词”页填写后保存。")
+
+    client = OpenAI(api_key=cfg.api_key, base_url=cfg.base_url, timeout=45.0)
+    prompt = (
+        f"请为英语专升本备考单词 '{detail['display_word']}' 生成简洁准确的纯文字学习解析，"
+        "严格返回合法 JSON，格式如下：\n"
+        "{\n"
+        '  "root_mnemonic": "词根词缀或联想记忆（一句话讲透，不要废话）",\n'
+        '  "sentence": {"en": "地道实用例句（含目标词）", "cn": "中文翻译"},\n'
+        '  "phrases": [{"en": "常用搭配1", "cn": "中文"}, {"en": "常用搭配2", "cn": "中文"}],\n'
+        '  "synonyms": [{"pos": "词性", "cn": "近义词分组释义", "words": ["syn1", "syn2"]}],\n'
+        '  "confusables": [{"word": "形近词1", "cn": "中文释义"}]\n'
+        "}"
+    )
+    model_name = "qwen-plus" if cfg.provider == "bailian" else cfg.model
+    try:
+        resp = client.chat.completions.create(
+            model=model_name,
+            temperature=0.2,
+            messages=[{"role": "user", "content": prompt}],
+        )
+    except Exception:
+        resp = client.chat.completions.create(
+            model=cfg.model,
+            temperature=0.2,
+            messages=[{"role": "user", "content": prompt}],
+        )
+
+    raw = (resp.choices[0].message.content or "").strip()
+    fence = re.search(r"```(?:json)?\s*([\s\S]*?)```", raw, re.IGNORECASE)
+    if fence:
+        raw = fence.group(1).strip()
+    data = json.loads(raw)
+
+    sentences = list(detail.get("sentences") or [])
+    new_sent = data.get("sentence") or {}
+    if new_sent.get("en") and not any(s.get("en") == new_sent["en"] for s in sentences):
+        sentences.append({"en": str(new_sent["en"]).strip(), "cn": str(new_sent.get("cn", "")).strip()})
+
+    updated = {
+        "word": detail["word"],
+        "display_word": detail["display_word"],
+        "phonetic_us": detail["phonetic_us"],
+        "phonetic_uk": detail["phonetic_uk"],
+        "trans": detail["trans"],
+        "english_def": detail["english_def"],
+        "root_mnemonic": str(data.get("root_mnemonic") or "").strip() or detail["root_mnemonic"],
+        "sentences": sentences,
+        "phrases": detail["phrases"] or data.get("phrases") or [],
+        "derivatives": detail["derivatives"],
+        "inflections": detail["inflections"],
+        "synonyms": detail["synonyms"] or data.get("synonyms") or [],
+        "confusables": detail["confusables"] or data.get("confusables") or [],
+    }
+    study_db.upsert_word_profile(updated)
+    return study_db.get_word_detail(detail["word"]) or updated
