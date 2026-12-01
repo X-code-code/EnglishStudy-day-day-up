@@ -1,7 +1,6 @@
 from __future__ import annotations
 
 import sys
-from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
@@ -14,6 +13,7 @@ from PySide6.QtWidgets import (
     QProgressBar,
     QPushButton,
     QScrollArea,
+    QSpinBox,
     QStackedWidget,
     QVBoxLayout,
     QWidget,
@@ -38,9 +38,9 @@ STUDY_DB_PATH = PROJECT_ROOT / "data" / "study.db"
 class VocabStudyMainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
-        self.setWindowTitle("专升本背词 & 彩笔试卷提词学习系统")
-        self.resize(1180, 780)
-        self.setMinimumSize(940, 640)
+        self.setWindowTitle("专升本背词")
+        self.resize(1160, 760)
+        self.setMinimumSize(920, 620)
 
         cfg = load_config()
         if not cfg.dict_db_path.exists():
@@ -53,6 +53,7 @@ class VocabStudyMainWindow(QMainWindow):
         self.sync_server = LanSyncServer(STUDY_DB_PATH, port=8765)
 
         self._dashboard: dict[str, Any] = {}
+        self._syncing_controls = False
         self._build_ui()
         self.refresh_dashboard()
 
@@ -69,26 +70,23 @@ class VocabStudyMainWindow(QMainWindow):
 
         sidebar = QFrame()
         sidebar.setObjectName("Sidebar")
-        sidebar.setFixedWidth(210)
+        sidebar.setFixedWidth(188)
         sb_lay = QVBoxLayout(sidebar)
-        sb_lay.setContentsMargins(14, 20, 14, 16)
+        sb_lay.setContentsMargins(14, 22, 14, 16)
         sb_lay.setSpacing(6)
 
         brand_title = QLabel("专升本背词")
         brand_title.setObjectName("BrandTitle")
-        brand_sub = QLabel("本地极速 · 离线学习系统")
-        brand_sub.setObjectName("BrandSub")
         sb_lay.addWidget(brand_title)
-        sb_lay.addWidget(brand_sub)
-        sb_lay.addSpacing(16)
+        sb_lay.addSpacing(18)
 
         self._nav_btns: dict[str, QPushButton] = {}
         for key, label in [
-            ("home", "📖  今日学习"),
-            ("books", "📚  词书与词表"),
-            ("extract", "📷  试卷彩笔提词"),
-            ("sync", "🔄  手机局域网同步"),
-            ("settings", "⚙  学习设置"),
+            ("home", "今日"),
+            ("books", "词书"),
+            ("extract", "提词"),
+            ("sync", "同步"),
+            ("settings", "设置"),
         ]:
             b = QPushButton(label)
             b.setObjectName("NavBtn")
@@ -98,9 +96,6 @@ class VocabStudyMainWindow(QMainWindow):
             self._nav_btns[key] = b
 
         sb_lay.addStretch()
-        ver_lbl = QLabel("Windows 原生版\n77万 ECDICT 离线词库")
-        ver_lbl.setStyleSheet("font-size:11px; color:#94A3B8; padding:6px;")
-        sb_lay.addWidget(ver_lbl)
         shell_lay.addWidget(sidebar)
 
         self.page_stack = QStackedWidget()
@@ -132,7 +127,7 @@ class VocabStudyMainWindow(QMainWindow):
 
         self.root_stack.addWidget(shell)
 
-        # ---- Fullscreen Study Arena (Index 1 of root_stack) ----
+        # ---- Fullscreen Study Arena ----
         self.study_arena = StudyArenaWidget(self.study_db, self.audio)
         self.study_arena.exit_requested.connect(self._exit_study)
         self.root_stack.addWidget(self.study_arena)
@@ -149,10 +144,10 @@ class VocabStudyMainWindow(QMainWindow):
         wrap.setObjectName("MainBg")
         outer = QVBoxLayout(wrap)
         outer.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        outer.setContentsMargins(24, 24, 24, 24)
+        outer.setContentsMargins(24, 28, 24, 24)
 
         inner = QWidget()
-        inner.setMaximumWidth(860)
+        inner.setMaximumWidth(820)
         lay = QVBoxLayout(inner)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(16)
@@ -162,28 +157,18 @@ class VocabStudyMainWindow(QMainWindow):
         hero.setObjectName("Card")
         h_lay = QVBoxLayout(hero)
         h_lay.setContentsMargins(22, 20, 22, 20)
-        h_lay.setSpacing(10)
+        h_lay.setSpacing(12)
 
         h_top = QHBoxLayout()
-        h_left = QVBoxLayout()
-        h_left.setSpacing(4)
-        tag = QLabel("正在主修词书")
-        tag.setStyleSheet("font-size:12px; font-weight:700; color:#2563EB;")
         self.book_title_lbl = QLabel("专升本核心词汇")
-        self.book_title_lbl.setStyleSheet("font-size:22px; font-weight:700; color:#0F172A;")
-        self.book_desc_lbl = QLabel("")
-        self.book_desc_lbl.setWordWrap(True)
-        self.book_desc_lbl.setStyleSheet("font-size:13px; color:#64748B;")
-        h_left.addWidget(tag)
-        h_left.addWidget(self.book_title_lbl)
-        h_left.addWidget(self.book_desc_lbl)
-        h_top.addLayout(h_left, 1)
+        self.book_title_lbl.setStyleSheet("font-size:21px; font-weight:700; color:#0F172A;")
+        h_top.addWidget(self.book_title_lbl, 1)
 
         sw_btn = QPushButton("切换词书")
-        sw_btn.setObjectName("SoftBlueBtn")
+        sw_btn.setObjectName("OutlineBtn")
         sw_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         sw_btn.clicked.connect(lambda: self._switch_nav("books"))
-        h_top.addWidget(sw_btn, 0, Qt.AlignmentFlag.AlignTop)
+        h_top.addWidget(sw_btn)
         h_lay.addLayout(h_top)
 
         self.book_prog_bar = QProgressBar()
@@ -191,9 +176,9 @@ class VocabStudyMainWindow(QMainWindow):
         h_lay.addWidget(self.book_prog_bar)
 
         stat_line = QHBoxLayout()
-        self.book_stat_left = QLabel("已学 0 / 0 词")
+        self.book_stat_left = QLabel("已学 0 / 0")
         self.book_stat_left.setStyleSheet("font-size:12px; color:#64748B;")
-        self.book_stat_right = QLabel("已斩 0 · 错词本 0")
+        self.book_stat_right = QLabel("已斩 0 · 错词 0")
         self.book_stat_right.setStyleSheet("font-size:12px; color:#64748B;")
         stat_line.addWidget(self.book_stat_left)
         stat_line.addStretch()
@@ -205,72 +190,96 @@ class VocabStudyMainWindow(QMainWindow):
         cards_row = QHBoxLayout()
         cards_row.setSpacing(12)
 
-        self.stat_new_num, self.stat_new_sub, c1 = self._make_stat_box("今日待学新词", "#0F172A")
-        self.stat_rev_num, self.stat_rev_sub, c2 = self._make_stat_box("当前到期复习", "#2563EB")
-        self.stat_err_num, self.stat_err_sub, c3 = self._make_stat_box("错词待巩固", "#E86A33")
+        self.stat_new_num, self.stat_new_sub, c1 = self._make_stat_box("今日待学", "#0F172A")
+        self.stat_rev_num, self.stat_rev_sub, c2 = self._make_stat_box("待复习", "#2563EB")
+        self.stat_err_num, self.stat_err_sub, c3 = self._make_stat_box("错词", "#E86A33")
         cards_row.addWidget(c1)
         cards_row.addWidget(c2)
         cards_row.addWidget(c3)
         lay.addLayout(cards_row)
 
-        # Dual Mode Launch Buttons
+        # Flexible Word Count Adjuster (directly on Home!)
+        plan_card = QFrame()
+        plan_card.setObjectName("Card")
+        p_lay = QHBoxLayout(plan_card)
+        p_lay.setContentsMargins(20, 12, 20, 12)
+        p_lay.setSpacing(16)
+
+        p_lay.addWidget(QLabel("今日计划:"))
+        self.home_goal_spin = QSpinBox()
+        self.home_goal_spin.setRange(1, 500)
+        self.home_goal_spin.setSingleStep(5)
+        self.home_goal_spin.setSuffix(" 词")
+        self.home_goal_spin.setMinimumWidth(92)
+        self.home_goal_spin.valueChanged.connect(self._on_home_goal_changed)
+        p_lay.addWidget(self.home_goal_spin)
+
+        p_lay.addSpacing(12)
+        p_lay.addWidget(QLabel("每组:"))
+        self.home_group_spin = QSpinBox()
+        self.home_group_spin.setRange(1, 100)
+        self.home_group_spin.setSingleStep(5)
+        self.home_group_spin.setSuffix(" 词")
+        self.home_group_spin.setMinimumWidth(88)
+        self.home_group_spin.valueChanged.connect(self._on_home_group_changed)
+        p_lay.addWidget(self.home_group_spin)
+        p_lay.addStretch()
+        lay.addWidget(plan_card)
+
+        # Two clean buttons: "学习" and "复习"
         launch_row = QHBoxLayout()
         launch_row.setSpacing(14)
 
-        self.btn_start_new = QPushButton("开始背新词 (10词一组)\n英文例句四选一 · 错3次看全解")
+        self.btn_start_new = QPushButton("学习")
         self.btn_start_new.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_start_new.setMinimumHeight(88)
+        self.btn_start_new.setMinimumHeight(76)
         self.btn_start_new.setStyleSheet(
             """
             QPushButton {
-                background: qlineargradient(x1:0, y1:0, x2:1, y2:1, stop:0 #2563EB, stop:1 #4F46E5);
+                background-color: #2563EB;
                 color: #FFFFFF;
                 border: none;
-                border-radius: 16px;
-                padding: 16px 22px;
-                text-align: left;
-                font-size: 16px;
+                border-radius: 14px;
+                font-size: 20px;
                 font-weight: 700;
             }
-            QPushButton:hover { background: #1D4ED8; }
-            QPushButton:disabled { background: #CBD5E1; }
+            QPushButton:hover { background-color: #1D4ED8; }
+            QPushButton:disabled { background-color: #CBD5E1; }
             """
         )
         self.btn_start_new.clicked.connect(lambda: self._launch_study("new", "normal"))
         launch_row.addWidget(self.btn_start_new, 1)
 
-        self.btn_start_rev = QPushButton("开始复习 (10词一组)\n裸词四选一通关后进入拼写测试")
+        self.btn_start_rev = QPushButton("复习")
         self.btn_start_rev.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.btn_start_rev.setMinimumHeight(88)
+        self.btn_start_rev.setMinimumHeight(76)
         self.btn_start_rev.setStyleSheet(
             """
             QPushButton {
-                background: #FFFFFF;
+                background-color: #FFFFFF;
                 color: #0F172A;
                 border: 1.5px solid #CBD5E1;
-                border-radius: 16px;
-                padding: 16px 22px;
-                text-align: left;
-                font-size: 16px;
+                border-radius: 14px;
+                font-size: 20px;
                 font-weight: 700;
             }
-            QPushButton:hover { border-color: #2563EB; background: #FAFCFF; }
+            QPushButton:hover { border-color: #2563EB; background-color: #F8FAFC; }
             """
         )
         self.btn_start_rev.clicked.connect(self._on_click_review)
         launch_row.addWidget(self.btn_start_rev, 1)
         lay.addLayout(launch_row)
 
-        # Quick shortcuts
+        # Minimal secondary actions
         q_row = QHBoxLayout()
         q_row.setSpacing(10)
-        self.btn_wrong_only = QPushButton("🎯 专练错词本 (0词)")
+        self.btn_wrong_only = QPushButton("错词复习")
         self.btn_wrong_only.setObjectName("OutlineBtn")
         self.btn_wrong_only.setCursor(Qt.CursorShape.PointingHandCursor)
         self.btn_wrong_only.clicked.connect(lambda: self._launch_study("review", "wrong"))
         q_row.addWidget(self.btn_wrong_only)
 
-        btn_exam = QPushButton("📷 导入今日试卷生词")
+        btn_exam = QPushButton("试卷提词")
         btn_exam.setObjectName("OutlineBtn")
         btn_exam.setCursor(Qt.CursorShape.PointingHandCursor)
         btn_exam.clicked.connect(lambda: self._switch_nav("extract"))
@@ -307,11 +316,11 @@ class VocabStudyMainWindow(QMainWindow):
         outer.setContentsMargins(24, 24, 24, 24)
 
         inner = QWidget()
-        inner.setMaximumWidth(720)
+        inner.setMaximumWidth(680)
         lay = QVBoxLayout(inner)
         lay.setSpacing(14)
 
-        title = QLabel("学习偏好设置")
+        title = QLabel("设置")
         title.setStyleSheet("font-size:18px; font-weight:700;")
         lay.addWidget(title)
 
@@ -324,9 +333,9 @@ class VocabStudyMainWindow(QMainWindow):
         # Accent toggle
         acc_row = QHBoxLayout()
         acc_info = QVBoxLayout()
-        t1 = QLabel("发音口音偏好")
+        t1 = QLabel("发音口音")
         t1.setStyleSheet("font-size:14px; font-weight:700;")
-        s1 = QLabel("优先播放本地缓存真人发音 MP3，无网时自动启用系统离线语音")
+        s1 = QLabel("缓存真人发音 MP3，无网使用系统语音")
         s1.setStyleSheet("font-size:12px; color:#64748B;")
         acc_info.addWidget(t1)
         acc_info.addWidget(s1)
@@ -341,26 +350,43 @@ class VocabStudyMainWindow(QMainWindow):
             acc_row.addWidget(b)
         c_lay.addLayout(acc_row)
 
-        # Daily new goal
+        # Daily new goal (free spinbox)
         goal_row = QHBoxLayout()
         goal_info = QVBoxLayout()
         t2 = QLabel("每日新词目标")
         t2.setStyleSheet("font-size:14px; font-weight:700;")
-        s2 = QLabel("每次背词按 10 词一组循环通关")
+        s2 = QLabel("可自由设置每天背多少词（1 ~ 500）")
         s2.setStyleSheet("font-size:12px; color:#64748B;")
         goal_info.addWidget(t2)
         goal_info.addWidget(s2)
         goal_row.addLayout(goal_info, 1)
 
-        self._goal_btns: dict[int, QPushButton] = {}
-        for g in (10, 20, 30, 50):
-            b = QPushButton(f"{g} 词")
-            b.setObjectName("TabPill")
-            b.setCursor(Qt.CursorShape.PointingHandCursor)
-            b.clicked.connect(lambda checked=False, val=g: self._set_goal(val))
-            goal_row.addWidget(b)
-            self._goal_btns[g] = b
+        self.set_goal_spin = QSpinBox()
+        self.set_goal_spin.setRange(1, 500)
+        self.set_goal_spin.setSuffix(" 词")
+        self.set_goal_spin.setMinimumWidth(100)
+        self.set_goal_spin.valueChanged.connect(self._on_settings_goal_changed)
+        goal_row.addWidget(self.set_goal_spin)
         c_lay.addLayout(goal_row)
+
+        # Group size (free spinbox)
+        grp_row = QHBoxLayout()
+        grp_info = QVBoxLayout()
+        t3 = QLabel("每组单词数")
+        t3.setStyleSheet("font-size:14px; font-weight:700;")
+        s3 = QLabel("每一轮学习 / 复习的词数（1 ~ 100）")
+        s3.setStyleSheet("font-size:12px; color:#64748B;")
+        grp_info.addWidget(t3)
+        grp_info.addWidget(s3)
+        grp_row.addLayout(grp_info, 1)
+
+        self.set_group_spin = QSpinBox()
+        self.set_group_spin.setRange(1, 100)
+        self.set_group_spin.setSuffix(" 词")
+        self.set_group_spin.setMinimumWidth(100)
+        self.set_group_spin.valueChanged.connect(self._on_settings_group_changed)
+        grp_row.addWidget(self.set_group_spin)
+        c_lay.addLayout(grp_row)
 
         lay.addWidget(card)
         outer.addWidget(inner)
@@ -385,42 +411,59 @@ class VocabStudyMainWindow(QMainWindow):
         book = self._dashboard["active_book"]
         today = self._dashboard["today"]
 
+        self._syncing_controls = True
+        try:
+            self.home_goal_spin.setValue(int(s.get("daily_new_goal", 20)))
+            self.home_group_spin.setValue(int(s.get("group_size", 10)))
+            self.set_goal_spin.setValue(int(s.get("daily_new_goal", 20)))
+            self.set_group_spin.setValue(int(s.get("group_size", 10)))
+        finally:
+            self._syncing_controls = False
+
         if book:
             self.book_title_lbl.setText(book["name"])
-            self.book_desc_lbl.setText(book["description"])
             total = max(1, book["total"])
             pct = min(100, round(((book["learned_count"] + book["chopped_count"]) / total) * 100))
             self.book_prog_bar.setValue(pct)
-            self.book_stat_left.setText(f"已学 {book['learned_count']} / {book['total']} 词")
-            self.book_stat_right.setText(f"已斩 {book['chopped_count']} · 错词本 {book['wrong_count']}")
+            self.book_stat_left.setText(f"已学 {book['learned_count']} / {book['total']}")
+            self.book_stat_right.setText(f"已斩 {book['chopped_count']} · 错词 {book['wrong_count']}")
 
             self.stat_new_num.setText(str(today["need_new_today"]))
-            self.stat_new_sub.setText(f"今日已学 {today['new_done']} / 目标 {s['daily_new_goal']}")
+            self.stat_new_sub.setText(f"今日已学 {today['new_done']} / {s['daily_new_goal']}")
             self.stat_rev_num.setText(str(book["due_count"]))
-            self.stat_rev_sub.setText("含四选一 + 拼写通关")
+            self.stat_rev_sub.setText(f"已学共 {book['learned_count']} 词")
             self.stat_err_num.setText(str(book["wrong_count"]))
-            self.stat_err_sub.setText(f"今日拼写完成 {today['spell_done']} 词")
+            self.stat_err_sub.setText(f"今日拼写 {today['spell_done']}")
 
             self.btn_start_new.setEnabled(book["new_count"] > 0)
-            if book["due_count"] > 0:
-                self.btn_start_rev.setText(f"开始复习 ({book['due_count']}词到期)\n裸词四选一通关后进入拼写测试")
-            else:
-                self.btn_start_rev.setText("自由复习已学词 (10词一组)\n裸词四选一通关后进入拼写测试")
-
             self.btn_wrong_only.setVisible(book["wrong_count"] > 0)
-            self.btn_wrong_only.setText(f"🎯 专练错词本 ({book['wrong_count']} 词)")
+            self.btn_wrong_only.setText(f"错词复习 ({book['wrong_count']})")
 
-        # Sync setting pills
         acc = s.get("accent", "us")
         for b, val in [(self.btn_us, "us"), (self.btn_uk, "uk")]:
             b.setProperty("active", "true" if acc == val else "false")
             b.style().unpolish(b)
             b.style().polish(b)
-        goal = s.get("daily_new_goal", 20)
-        for g, b in self._goal_btns.items():
-            b.setProperty("active", "true" if goal == g else "false")
-            b.style().unpolish(b)
-            b.style().polish(b)
+
+    def _on_home_goal_changed(self, val: int) -> None:
+        if self._syncing_controls:
+            return
+        self._set_goal(val)
+
+    def _on_settings_goal_changed(self, val: int) -> None:
+        if self._syncing_controls:
+            return
+        self._set_goal(val)
+
+    def _on_home_group_changed(self, val: int) -> None:
+        if self._syncing_controls:
+            return
+        self._set_group_size(val)
+
+    def _on_settings_group_changed(self, val: int) -> None:
+        if self._syncing_controls:
+            return
+        self._set_group_size(val)
 
     def _set_accent(self, accent: str) -> None:
         self.study_db.set_setting("accent", accent)
@@ -428,6 +471,10 @@ class VocabStudyMainWindow(QMainWindow):
 
     def _set_goal(self, goal: int) -> None:
         self.study_db.set_setting("daily_new_goal", str(goal))
+        self.refresh_dashboard()
+
+    def _set_group_size(self, group_size: int) -> None:
+        self.study_db.set_setting("group_size", str(group_size))
         self.refresh_dashboard()
 
     def _on_click_review(self) -> None:
@@ -439,9 +486,15 @@ class VocabStudyMainWindow(QMainWindow):
         book = self._dashboard.get("active_book")
         if not book:
             return
-        accent = self._dashboard["settings"].get("accent", "us")
+        s = self._dashboard["settings"]
+        accent = s.get("accent", "us")
+        group_sz = int(s.get("group_size", 10))
+        if mode == "new":
+            need_today = int(self._dashboard["today"]["need_new_today"])
+            if 0 < need_today < group_sz:
+                group_sz = need_today
         self.root_stack.setCurrentWidget(self.study_arena)
-        self.study_arena.start_session(book["id"], book["name"], mode=mode, scope=scope, accent=accent)
+        self.study_arena.start_session(book["id"], book["name"], mode=mode, scope=scope, accent=accent, group_size=group_sz)
 
     def _exit_study(self) -> None:
         self.root_stack.setCurrentIndex(0)

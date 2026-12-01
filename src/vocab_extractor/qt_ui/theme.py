@@ -214,15 +214,15 @@ QPushButton#KeyBackBtn {
 }
 
 /* Inputs */
-QLineEdit, QTextEdit, QComboBox {
+QLineEdit, QTextEdit, QComboBox, QSpinBox {
     background-color: #FFFFFF;
     border: 1px solid #CBD5E1;
     border-radius: 8px;
-    padding: 7px 10px;
+    padding: 6px 10px;
     font-size: 13px;
 }
 
-QLineEdit:focus, QTextEdit:focus, QComboBox:focus {
+QLineEdit:focus, QTextEdit:focus, QComboBox:focus, QSpinBox:focus {
     border-color: #2563EB;
 }
 

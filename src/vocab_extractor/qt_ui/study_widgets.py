@@ -21,6 +21,45 @@ from ..study_db import StudyDB
 from .word_detail_widget import WordDetailWidget, highlight_target_html
 
 
+class AutoWrapLabel(QLabel):
+    """QLabel with wordWrap + RichText that accurately reserves height for its current width."""
+
+    def __init__(self, text: str = "", parent: QWidget | None = None) -> None:
+        super().__init__(text, parent)
+        self.setWordWrap(True)
+        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Minimum)
+        self._last_sync_width = -1
+        self._syncing = False
+
+    def _sync_min_height(self, force: bool = False) -> None:
+        if self._syncing:
+            return
+        if not self.text():
+            if self.minimumHeight() != 0:
+                self.setMinimumHeight(0)
+            return
+        w = self.width() if self.width() >= 200 else 580
+        if not force and w == self._last_sync_width:
+            return
+        self._last_sync_width = w
+        target_h = max(24, self.heightForWidth(w) + 6)
+        if self.minimumHeight() != target_h:
+            self._syncing = True
+            try:
+                self.setMinimumHeight(target_h)
+            finally:
+                self._syncing = False
+
+    def setText(self, text: str) -> None:
+        super().setText(text)
+        self._sync_min_height(force=True)
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        if event.size().width() != self._last_sync_width:
+            self._sync_min_height(force=False)
+
+
 class OptionButtonCard(QFrame):
     """Clickable 4-choice option card supporting multi-line English reveal + right-side ×/✓."""
 
@@ -150,8 +189,9 @@ class StudySpellWidget(QWidget):
         self.last_done_lbl.setStyleSheet("font-size: 13px; color: #94A3B8; padding-left: 10px;")
         top_lay.addWidget(self.last_done_lbl, 1)
 
-        hint_top_btn = QPushButton("💡")
+        hint_top_btn = QPushButton("提示")
         hint_top_btn.setObjectName("GhostBtn")
+        hint_top_btn.setStyleSheet("font-size: 12px; color: #64748B; padding: 4px 10px;")
         hint_top_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         hint_top_btn.clicked.connect(self._toggle_hint)
         top_lay.addWidget(hint_top_btn)
@@ -198,7 +238,7 @@ class StudySpellWidget(QWidget):
         util_wrap.setMaximumWidth(560)
         util_lay = QHBoxLayout(util_wrap)
         util_lay.setContentsMargins(16, 4, 16, 8)
-        for text, slot in [("斩", self.chop_requested.emit), ("💡", self._toggle_hint), ("🔊", self._replay_audio)]:
+        for text, slot in [("斩", self.chop_requested.emit), ("提示", self._toggle_hint), ("发音", self._replay_audio)]:
             b = QPushButton(text)
             b.setObjectName("GhostBtn")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -494,9 +534,9 @@ class StudyArenaWidget(QWidget):
         self.choice_last_lbl.setStyleSheet("font-size: 13px; color: #94A3B8; padding-left: 10px;")
         top_lay.addWidget(self.choice_last_lbl, 1)
 
-        self.hide_sent_btn = QPushButton("🙈")
+        self.hide_sent_btn = QPushButton("隐藏例句")
         self.hide_sent_btn.setObjectName("GhostBtn")
-        self.hide_sent_btn.setToolTip("隐藏/显示例句")
+        self.hide_sent_btn.setStyleSheet("font-size: 12px; color: #64748B; padding: 4px 10px;")
         self.hide_sent_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hide_sent_btn.clicked.connect(self._toggle_hide_sentence)
         top_lay.addWidget(self.hide_sent_btn)
@@ -510,10 +550,9 @@ class StudyArenaWidget(QWidget):
         self.banner_lbl.setVisible(False)
         lay.addWidget(self.banner_lbl)
 
-        # Hero word + phonetic + context
+        # Hero word + phonetic + context (NO AlignCenter on QVBoxLayout so wrapped labels use full width!)
         hero = QVBoxLayout()
-        hero.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        hero.setSpacing(6)
+        hero.setSpacing(8)
         lay.addStretch(1)
 
         self.hero_word_lbl = QLabel("")
@@ -521,37 +560,42 @@ class StudyArenaWidget(QWidget):
         self.hero_word_lbl.setStyleSheet("font-size: 40px; font-weight: 700; color: #161B26;")
         hero.addWidget(self.hero_word_lbl)
 
+        ph_row = QHBoxLayout()
+        ph_row.addStretch()
         self.hero_phonetic_btn = QPushButton("")
         self.hero_phonetic_btn.setObjectName("PhoneticPill")
         self.hero_phonetic_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hero_phonetic_btn.clicked.connect(self._replay_choice_audio)
-        hero.addWidget(self.hero_phonetic_btn, 0, Qt.AlignmentFlag.AlignCenter)
+        ph_row.addWidget(self.hero_phonetic_btn)
+        ph_row.addStretch()
+        hero.addLayout(ph_row)
 
+        badge_row = QHBoxLayout()
+        badge_row.addStretch()
         self.exam_badge_lbl = QLabel("试卷原句")
         self.exam_badge_lbl.setStyleSheet(
             "background: #FEF3C7; color: #B45309; font-size: 11px; font-weight: 700; padding: 2px 8px; border-radius: 5px;"
         )
         self.exam_badge_lbl.setVisible(False)
-        hero.addWidget(self.exam_badge_lbl, 0, Qt.AlignmentFlag.AlignCenter)
+        badge_row.addWidget(self.exam_badge_lbl)
+        badge_row.addStretch()
+        hero.addLayout(badge_row)
 
-        self.sent_en_lbl = QLabel("")
-        self.sent_en_lbl.setWordWrap(True)
+        self.sent_en_lbl = AutoWrapLabel("")
         self.sent_en_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.sent_en_lbl.setTextFormat(Qt.TextFormat.RichText)
-        self.sent_en_lbl.setStyleSheet("font-size: 16px; color: #1F2937; padding: 4px 12px;")
+        self.sent_en_lbl.setStyleSheet("font-size: 16px; color: #1F2937; padding: 6px 20px;")
         hero.addWidget(self.sent_en_lbl)
 
-        self.hint1_lbl = QLabel("")
-        self.hint1_lbl.setWordWrap(True)
+        self.hint1_lbl = AutoWrapLabel("")
         self.hint1_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hint1_lbl.setStyleSheet("font-size: 14px; color: #64748B; padding: 0 12px;")
+        self.hint1_lbl.setStyleSheet("font-size: 14px; color: #64748B; padding: 2px 20px;")
         self.hint1_lbl.setVisible(False)
         hero.addWidget(self.hint1_lbl)
 
-        self.hint2_lbl = QLabel("")
-        self.hint2_lbl.setWordWrap(True)
+        self.hint2_lbl = AutoWrapLabel("")
         self.hint2_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hint2_lbl.setStyleSheet("font-size: 13px; color: #94A3B8; padding: 0 12px;")
+        self.hint2_lbl.setStyleSheet("font-size: 13px; color: #94A3B8; padding: 2px 20px;")
         self.hint2_lbl.setVisible(False)
         hero.addWidget(self.hint2_lbl)
 
@@ -572,7 +616,7 @@ class StudyArenaWidget(QWidget):
         # Bottom utility bar
         bot_lay = QHBoxLayout()
         bot_lay.setContentsMargins(0, 8, 0, 4)
-        for text, slot in [("斩", self._on_chop_current), ("💡", self._manual_hint), ("🔊", self._replay_choice_audio)]:
+        for text, slot in [("斩", self._on_chop_current), ("提示", self._manual_hint), ("发音", self._replay_choice_audio)]:
             b = QPushButton(text)
             b.setObjectName("GhostBtn")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
@@ -595,7 +639,7 @@ class StudyArenaWidget(QWidget):
         emoji.setStyleSheet("font-size: 52px;")
         lay.addWidget(emoji)
 
-        self.done_title_lbl = QLabel("本组 10 词已全部通关！")
+        self.done_title_lbl = QLabel("本组已完成")
         self.done_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.done_title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #0F172A;")
         lay.addWidget(self.done_title_lbl)
@@ -608,13 +652,13 @@ class StudyArenaWidget(QWidget):
         btn_row = QHBoxLayout()
         btn_row.setSpacing(12)
         btn_row.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        back_b = QPushButton("返回首页")
+        back_b = QPushButton("返回")
         back_b.setObjectName("OutlineBtn")
         back_b.setCursor(Qt.CursorShape.PointingHandCursor)
         back_b.clicked.connect(self.exit_requested.emit)
         btn_row.addWidget(back_b)
 
-        self.next_group_btn = QPushButton("继续下一组 (10词)")
+        self.next_group_btn = QPushButton("继续下一组")
         self.next_group_btn.setObjectName("PrimaryBtn")
         self.next_group_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.next_group_btn.clicked.connect(self._load_next_group)
@@ -622,13 +666,23 @@ class StudyArenaWidget(QWidget):
         lay.addLayout(btn_row)
         return page
 
-    def start_session(self, book_id: str, book_name: str, mode: str, scope: str, accent: str) -> None:
+    def start_session(
+        self,
+        book_id: str,
+        book_name: str,
+        mode: str,
+        scope: str,
+        accent: str,
+        group_size: int = 10,
+    ) -> None:
         self._book_id = book_id
         self._book_name = book_name
         self._mode = mode
         self._scope = scope
         self._accent = accent
+        self._group_size = max(1, int(group_size))
         self._last_done = None
+        self.next_group_btn.setText(f"继续下一组 ({self._group_size}词)")
         self._load_next_group()
 
     def _load_next_group(self) -> None:
@@ -638,7 +692,8 @@ class StudyArenaWidget(QWidget):
         self._spell_retry.clear()
         self.banner_lbl.setVisible(False)
 
-        sess = self.study_db.build_study_session(self._book_id, mode=self._mode, group_size=10, scope=self._scope)
+        group_sz = getattr(self, "_group_size", 10)
+        sess = self.study_db.build_study_session(self._book_id, mode=self._mode, group_size=group_sz, scope=self._scope)
         self._group_words = sess["words"]
         self._choice_queue = list(self._group_words)
 
@@ -859,8 +914,8 @@ class StudyArenaWidget(QWidget):
         self._show_group_done()
 
     def _show_group_done(self) -> None:
-        self.done_title_lbl.setText(f"太棒了！本组 {len(self._group_words)} 词已全部通关")
-        mode_desc = "新词模式" if self._mode == "new" else "复习模式（四选一 + 拼写）"
+        self.done_title_lbl.setText(f"本组 {len(self._group_words)} 词已完成")
+        mode_desc = "学习" if self._mode == "new" else "复习"
         self.done_sub_lbl.setText(f"{self._book_name} · {mode_desc}")
         self.next_group_btn.setVisible(True)
         self.stack.setCurrentWidget(self.done_page)
@@ -906,7 +961,7 @@ class StudyArenaWidget(QWidget):
 
     def _toggle_hide_sentence(self) -> None:
         self._hide_sentence = not self._hide_sentence
-        self.hide_sent_btn.setText("👁" if self._hide_sentence else "🙈")
+        self.hide_sent_btn.setText("显示例句" if self._hide_sentence else "隐藏例句")
         self._refresh_choice_hints()
 
     def _replay_choice_audio(self) -> None:
