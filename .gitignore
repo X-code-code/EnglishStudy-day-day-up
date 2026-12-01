@@ -17,4 +17,5 @@ TypeWords-master/
 frontend/node_modules/
 frontend/dist/
 frontend/android/
+*.lnk
 

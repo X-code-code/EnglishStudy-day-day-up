@@ -1,10 +1,12 @@
 from __future__ import annotations
 
+import ctypes
 import sys
+from pathlib import Path
 from typing import Any
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
+from PySide6.QtGui import QColor, QIcon
 from PySide6.QtWidgets import (
     QApplication,
     QFrame,
@@ -36,6 +38,20 @@ from .sync_service import LanSyncServer
 
 
 STUDY_DB_PATH = PROJECT_ROOT / "data" / "study.db"
+_ASSETS_DIR = Path(__file__).resolve().parent / "assets"
+
+
+def _load_app_icon() -> QIcon:
+    ico = _ASSETS_DIR / "app_icon.ico"
+    png = _ASSETS_DIR / "app_icon.png"
+    if ico.exists():
+        icon = QIcon(str(ico))
+        if png.exists():
+            icon.addFile(str(png))
+        return icon
+    if png.exists():
+        return QIcon(str(png))
+    return QIcon()
 
 _ACTION_BTN_QSS = """
 QPushButton {
@@ -116,6 +132,9 @@ class VocabStudyMainWindow(QMainWindow):
     def __init__(self) -> None:
         super().__init__()
         self.setWindowTitle("专升本背词")
+        icon = _load_app_icon()
+        if not icon.isNull():
+            self.setWindowIcon(icon)
         self.resize(980, 720)
         # Allow free resizing cleanly across compact panes or full-screen monitors
         self.setMinimumSize(420, 560)
@@ -660,7 +679,15 @@ class VocabStudyMainWindow(QMainWindow):
 
 
 def main() -> int:
+    if sys.platform == "win32":
+        try:
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("wordbook.study.desktop.1")
+        except Exception:
+            pass
     app = QApplication.instance() or QApplication(sys.argv)
+    icon = _load_app_icon()
+    if not icon.isNull():
+        app.setWindowIcon(icon)
     app.setStyleSheet(APP_QSS)
     win = VocabStudyMainWindow()
     win.show()
