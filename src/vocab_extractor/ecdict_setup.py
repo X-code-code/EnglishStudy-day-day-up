@@ -9,10 +9,13 @@ import shutil
 import sqlite3
 import tempfile
 import zipfile
+from collections.abc import Callable
 from pathlib import Path
 import requests
 
 from .config import PROJECT_ROOT
+
+ProgressCallback = Callable[[str, float | None], None]
 
 
 MINI_CSV_URLS = [
@@ -31,32 +34,54 @@ def strip_word(word: str) -> str:
     return re.sub(r"[^a-z0-9]", "", word.lower())
 
 
-def _download_to_file(urls: list[str], dest_path: Path, label: str) -> Path:
+def _download_to_file(
+    urls: list[str],
+    dest_path: Path,
+    label: str,
+    progress_cb: ProgressCallback | None = None,
+) -> Path:
     last_err: Exception | None = None
     for url in urls:
         try:
-            print(f"正在下载 {label}: {url}")
+            msg = f"正在下载 {label}: {url}"
+            if progress_cb:
+                progress_cb(msg, 0.0)
+            else:
+                print(msg)
             with requests.get(url, timeout=60, stream=True) as resp:
                 resp.raise_for_status()
                 total = int(resp.headers.get("Content-Length", "0") or 0)
                 downloaded = 0
+                last_reported_pct = -1
                 with open(dest_path, "wb") as f:
                     for chunk in resp.iter_content(chunk_size=1024 * 128):
                         if chunk:
                             f.write(chunk)
                             downloaded += len(chunk)
                             if total > 0:
-                                pct = downloaded * 100 / total
-                                print(
-                                    f"\r  进度: {downloaded / 1024 / 1024:.1f} MB / {total / 1024 / 1024:.1f} MB ({pct:.0f}%)",
-                                    end="",
-                                    flush=True,
-                                )
-            if total > 0:
+                                pct = int(downloaded * 100 / total)
+                                if progress_cb:
+                                    if pct >= last_reported_pct + 5 or pct == 100:
+                                        last_reported_pct = pct
+                                        progress_cb(
+                                            f"下载进度: {downloaded / 1024 / 1024:.1f} MB / {total / 1024 / 1024:.1f} MB ({pct}%)",
+                                            min(0.85, (downloaded / total) * 0.85),
+                                        )
+                                else:
+                                    print(
+                                        f"\r  进度: {downloaded / 1024 / 1024:.1f} MB / {total / 1024 / 1024:.1f} MB ({pct}%)",
+                                        end="",
+                                        flush=True,
+                                    )
+            if total > 0 and not progress_cb:
                 print()
             return dest_path
         except Exception as exc:
-            print(f"\n  下载失败 ({exc})，尝试备用源...")
+            err_msg = f"下载失败 ({exc})，尝试备用源..."
+            if progress_cb:
+                progress_cb(err_msg, None)
+            else:
+                print(f"\n  {err_msg}")
             last_err = exc
     raise RuntimeError(f"所有下载源均失败: {last_err}")
 
@@ -219,7 +244,11 @@ def init_db_from_csv_bytes(csv_bytes: bytes, db_path: Path) -> None:
         raise
 
 
-def init_db_from_full_zip_file(zip_path: Path, db_path: Path) -> None:
+def init_db_from_full_zip_file(
+    zip_path: Path,
+    db_path: Path,
+    progress_cb: ProgressCallback | None = None,
+) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     tmp_db = db_path.with_suffix(".db.tmp")
     if tmp_db.exists():
@@ -227,6 +256,8 @@ def init_db_from_full_zip_file(zip_path: Path, db_path: Path) -> None:
 
     conn: sqlite3.Connection | None = None
     try:
+        if progress_cb:
+            progress_cb("正在解压 ECDICT SQLite 数据库...", 0.88)
         with zipfile.ZipFile(zip_path) as zf:
             db_members = [name for name in zf.namelist() if name.lower().endswith(".db")]
             if not db_members:
@@ -239,13 +270,21 @@ def init_db_from_full_zip_file(zip_path: Path, db_path: Path) -> None:
         cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_word_lower ON stardict(LOWER(word))")
         cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_sw ON stardict(sw)")
         conn.commit()
-        print("完整版 ECDICT SQLite 解压完成，正在构建词形变化反查表...")
+        index_msg = "完整版 ECDICT SQLite 解压完成，正在构建词形变化反查表..."
+        if progress_cb:
+            progress_cb(index_msg, 0.93)
+        else:
+            print(index_msg)
         lemma_cnt = build_lemma_index(conn)
         conn.close()
         conn = None
 
         os.replace(tmp_db, db_path)
-        print(f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}")
+        done_msg = f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}"
+        if progress_cb:
+            progress_cb(done_msg, 1.0)
+        else:
+            print(done_msg)
     except Exception:
         if conn is not None:
             conn.close()
@@ -254,7 +293,11 @@ def init_db_from_full_zip_file(zip_path: Path, db_path: Path) -> None:
         raise
 
 
-def setup_ecdict(db_path: Path, full: bool = True) -> None:
+def setup_ecdict(
+    db_path: Path,
+    full: bool = True,
+    progress_cb: ProgressCallback | None = None,
+) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
     with tempfile.TemporaryDirectory(dir=db_path.parent) as tmp_dir:
         tmp_dir_path = Path(tmp_dir)
@@ -263,13 +306,15 @@ def setup_ecdict(db_path: Path, full: bool = True) -> None:
                 FULL_SQLITE_ZIP_URLS,
                 tmp_dir_path / "ecdict.zip",
                 "ECDICT 完整版 (77万词条)",
+                progress_cb=progress_cb,
             )
-            init_db_from_full_zip_file(zip_file, db_path)
+            init_db_from_full_zip_file(zip_file, db_path, progress_cb=progress_cb)
         else:
             csv_file = _download_to_file(
                 MINI_CSV_URLS,
                 tmp_dir_path / "ecdict.mini.csv",
                 "ECDICT 精简示例版",
+                progress_cb=progress_cb,
             )
             init_db_from_csv_bytes(csv_file.read_bytes(), db_path)
 

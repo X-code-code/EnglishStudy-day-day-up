@@ -4,6 +4,8 @@ import os
 import subprocess
 import sys
 import threading
+import tkinter as tk
+from collections.abc import Callable
 from datetime import datetime
 from pathlib import Path
 from tkinter import filedialog, messagebox
@@ -13,7 +15,7 @@ from PIL import Image, ImageOps
 
 from .cleaner import clean_and_deduplicate
 from .cli import resolve_output_path
-from .config import PROJECT_ROOT, load_config, save_env_settings
+from .config import load_config, save_env_settings
 from .dictionary import DictionaryService
 from .ecdict_setup import setup_ecdict
 from .exporter import VocabRecord, format_wordbook_txt, save_wordbook_txt
@@ -30,6 +32,9 @@ TEXT_PRIMARY = ("#0F172A", "#F8FAFC")
 TEXT_SECONDARY = ("#64748B", "#94A3B8")
 ACCENT = ("#4F46E5", "#6366F1")
 ACCENT_HOVER = ("#4338CA", "#4F46E5")
+SEG_SELECTED = ("#E0E7FF", "#4F46E5")
+SEG_SELECTED_HOVER = ("#C7D2FE", "#4338CA")
+SEG_TEXT = ("#1E1B4B", "#F8FAFC")
 SUCCESS_BG = ("#ECFDF5", "#064E3B")
 SUCCESS_FG = ("#047857", "#6EE7B7")
 WARN_BG = ("#FFFBEB", "#78350F")
@@ -44,21 +49,24 @@ FONT_FAMILY = "Microsoft YaHei UI" if sys.platform == "win32" else "PingFang SC"
 
 class VocabExtractorApp(ctk.CTk):
     def __init__(self) -> None:
-        super().__init__()
         ctk.set_appearance_mode("light")
         ctk.set_default_color_theme("blue")
+        super().__init__()
 
         self.title("彩色标记生词自动提取工具")
         self.geometry("1160x760")
         self.minsize(980, 660)
         self.configure(fg_color=BG_APP)
+        self.protocol("WM_DELETE_WINDOW", self._on_close)
 
         self.image_paths: list[Path] = []
         self.selected_preview_path: Path | None = None
         self.preview_ctk_image: ctk.CTkImage | None = None
         self.last_output_path: Path | None = None
         self.last_wordbook_text: str = ""
+        self._has_result: bool = False
         self.is_running: bool = False
+        self._closing: bool = False
         self._show_key: bool = False
 
         # Load current config
@@ -73,11 +81,27 @@ class VocabExtractorApp(ctk.CTk):
         self._log("就绪。请添加带彩色笔标记的试卷/文章照片，然后点击“开始提取生词本”。")
 
     # ------------------------------------------------------------------
-    # UI Construction
+    # Lifecycle & Thread-Safe UI Helpers
     # ------------------------------------------------------------------
+    def _on_close(self) -> None:
+        self._closing = True
+        self.destroy()
+
+    def _safe_after(self, callback: Callable[[], None]) -> None:
+        if self._closing:
+            return
+        try:
+            if self.winfo_exists():
+                self.after(0, callback)
+        except (tk.TclError, RuntimeError):
+            pass
+
     def _font(self, size: int, weight: str = "normal") -> ctk.CTkFont:
         return ctk.CTkFont(family=FONT_FAMILY, size=size, weight=weight)
 
+    # ------------------------------------------------------------------
+    # UI Construction
+    # ------------------------------------------------------------------
     def _build_ui(self) -> None:
         self.grid_columnconfigure(0, weight=0, minsize=380)
         self.grid_columnconfigure(1, weight=1)
@@ -100,7 +124,6 @@ class VocabExtractorApp(ctk.CTk):
         header.grid_columnconfigure(0, weight=1)
         header.grid_propagate(False)
 
-        # Bottom divider
         divider = ctk.CTkFrame(header, height=1, fg_color=BORDER_SUBTLE, corner_radius=0)
         divider.place(relx=0, rely=1.0, relwidth=1.0, anchor="sw")
 
@@ -142,6 +165,12 @@ class VocabExtractorApp(ctk.CTk):
             values=["浅色", "深色"],
             font=self._font(12),
             height=30,
+            fg_color=BG_SUBTLE,
+            selected_color=SEG_SELECTED,
+            selected_hover_color=SEG_SELECTED_HOVER,
+            unselected_color=BG_SUBTLE,
+            unselected_hover_color=BORDER_SUBTLE,
+            text_color=SEG_TEXT,
             command=self._on_theme_change,
         )
         self.theme_switch.set("浅色")
@@ -229,7 +258,6 @@ class VocabExtractorApp(ctk.CTk):
             command=self._clear_images,
         ).grid(row=0, column=2)
 
-        # Scrollable image list
         self.img_list_frame = ctk.CTkScrollableFrame(
             img_card,
             height=110,
@@ -241,7 +269,6 @@ class VocabExtractorApp(ctk.CTk):
         self.img_list_frame.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 10))
         self.img_list_frame.grid_columnconfigure(0, weight=1)
 
-        # Thumbnail preview box
         self.preview_box = ctk.CTkFrame(
             img_card,
             height=150,
@@ -288,12 +315,17 @@ class VocabExtractorApp(ctk.CTk):
             values=["阿里云百炼", "本地 Ollama (4060)"],
             font=self._font(12, "bold"),
             height=34,
+            fg_color=BG_SUBTLE,
+            selected_color=SEG_SELECTED,
+            selected_hover_color=SEG_SELECTED_HOVER,
+            unselected_color=BG_SUBTLE,
+            unselected_hover_color=BORDER_SUBTLE,
+            text_color=SEG_TEXT,
             command=self._on_provider_change,
         )
         self.provider_seg.set("本地 Ollama (4060)" if self.cfg.provider == "ollama" else "阿里云百炼")
         self.provider_seg.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
 
-        # Model selection
         ctk.CTkLabel(
             cfg_card,
             text="视觉模型",
@@ -312,7 +344,7 @@ class VocabExtractorApp(ctk.CTk):
         self.model_combo.set(self.cfg.model)
         self.model_combo.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 10))
 
-        # API Key row (shown for Bailian)
+        # API Key row (shown for Bailian; always prefill from env if available)
         self.key_container = ctk.CTkFrame(cfg_card, fg_color="transparent")
         self.key_container.grid(row=4, column=0, sticky="ew", padx=16, pady=(0, 10))
         self.key_container.grid_columnconfigure(0, weight=1)
@@ -333,8 +365,9 @@ class VocabExtractorApp(ctk.CTk):
             corner_radius=8,
             border_color=BORDER_SUBTLE,
         )
-        if self.cfg.provider == "bailian" and self.cfg.api_key and self.cfg.api_key != "你的阿里云百炼API_KEY":
-            self.api_key_entry.insert(0, self.cfg.api_key)
+        saved_bailian_key = os.getenv("DASHSCOPE_API_KEY", "").strip()
+        if saved_bailian_key and saved_bailian_key != "你的阿里云百炼API_KEY":
+            self.api_key_entry.insert(0, saved_bailian_key)
         self.api_key_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6))
 
         self.toggle_key_btn = ctk.CTkButton(
@@ -353,7 +386,6 @@ class VocabExtractorApp(ctk.CTk):
         )
         self.toggle_key_btn.grid(row=1, column=1)
 
-        # Options
         self.dedup_var = ctk.BooleanVar(value=True)
         self.offline_var = ctk.BooleanVar(value=not self.cfg.online_fallback)
 
@@ -419,7 +451,6 @@ class VocabExtractorApp(ctk.CTk):
         right.grid_columnconfigure(0, weight=1)
         right.grid_rowconfigure(1, weight=1)
 
-        # ---- Stats Banner ----
         stats_row = ctk.CTkFrame(right, fg_color="transparent")
         stats_row.grid(row=0, column=0, sticky="ew", pady=(0, 12))
         stats_row.grid_columnconfigure((0, 1, 2), weight=1)
@@ -428,7 +459,6 @@ class VocabExtractorApp(ctk.CTk):
         self.stat_uncertain = self._make_stat_card(stats_row, 1, "待确认项", "0", WARN_FG)
         self.stat_missed = self._make_stat_card(stats_row, 2, "未命中词", "0", DANGER_FG)
 
-        # ---- Main Preview / Log Card ----
         main_card = ctk.CTkFrame(
             right,
             fg_color=BG_CARD,
@@ -444,11 +474,11 @@ class VocabExtractorApp(ctk.CTk):
             main_card,
             fg_color="transparent",
             segmented_button_fg_color=BG_SUBTLE,
-            segmented_button_selected_color=ACCENT,
-            segmented_button_selected_hover_color=ACCENT_HOVER,
+            segmented_button_selected_color=SEG_SELECTED,
+            segmented_button_selected_hover_color=SEG_SELECTED_HOVER,
             segmented_button_unselected_color=BG_SUBTLE,
             segmented_button_unselected_hover_color=BORDER_SUBTLE,
-            text_color=TEXT_PRIMARY,
+            text_color=SEG_TEXT,
             corner_radius=10,
         )
         self.tabs.grid(row=0, column=0, sticky="nsew", padx=14, pady=(8, 10))
@@ -491,10 +521,10 @@ class VocabExtractorApp(ctk.CTk):
             border_width=1,
             border_color=BORDER_SUBTLE,
             wrap="word",
+            state="disabled",
         )
         self.log_textbox.grid(row=0, column=0, sticky="nsew")
 
-        # ---- Bottom Action Bar ----
         bottom_bar = ctk.CTkFrame(main_card, fg_color="transparent")
         bottom_bar.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 14))
         bottom_bar.grid_columnconfigure(0, weight=1)
@@ -572,7 +602,14 @@ class VocabExtractorApp(ctk.CTk):
         )
         self.open_file_btn.pack(side="left")
 
-    def _make_stat_card(self, parent: ctk.CTkFrame, col: int, title: str, value: str, color: tuple[str, str]) -> ctk.CTkLabel:
+    def _make_stat_card(
+        self,
+        parent: ctk.CTkFrame,
+        col: int,
+        title: str,
+        value: str,
+        color: tuple[str, str],
+    ) -> ctk.CTkLabel:
         card = ctk.CTkFrame(
             parent,
             fg_color=BG_CARD,
@@ -666,40 +703,53 @@ class VocabExtractorApp(ctk.CTk):
         self.is_running = True
         self.run_btn.configure(state="disabled", text="正在下载本地词库...")
         self.tabs.set("运行日志")
-        self.progress_bar.configure(mode="indeterminate")
-        self.progress_bar.start()
+        self.progress_bar.set(0.02)
+
+        def on_progress(msg: str, frac: float | None) -> None:
+            self._log_async(msg)
+            if frac is not None:
+                self._safe_after(lambda p=frac: self.progress_bar.set(p))
 
         def worker() -> None:
             try:
                 self._log_async("开始下载并初始化 ECDICT 本地词库，请稍候...")
-                setup_ecdict(self.cfg.dict_db_path, full=True)
+                setup_ecdict(self.cfg.dict_db_path, full=True, progress_cb=on_progress)
                 self._log_async("本地词库初始化完成！")
             except Exception as exc:
-                self._log_async(f"[错误] 词库下载失败: {exc}")
-                self.after(0, lambda: messagebox.showerror("下载失败", str(exc)))
+                err_msg = str(exc)
+                self._log_async(f"[错误] 词库下载失败: {err_msg}")
+                self._safe_after(lambda msg=err_msg: messagebox.showerror("下载失败", msg))
             finally:
                 def done() -> None:
-                    self.progress_bar.stop()
-                    self.progress_bar.configure(mode="determinate")
                     self.progress_bar.set(0)
                     self.is_running = False
                     self.run_btn.configure(state="normal", text="开始提取生词本")
                     self._refresh_dict_badge()
-                self.after(0, done)
+
+                self._safe_after(done)
 
         threading.Thread(target=worker, daemon=True).start()
 
     def _log(self, message: str) -> None:
         ts = datetime.now().strftime("%H:%M:%S")
+        self.log_textbox.configure(state="normal")
         self.log_textbox.insert("end", f"[{ts}] {message}\n")
         self.log_textbox.see("end")
+        self.log_textbox.configure(state="disabled")
 
     def _log_async(self, message: str) -> None:
-        self.after(0, lambda m=message: self._log(m))
+        self._safe_after(lambda m=message: self._log(m))
 
     # ------------------------------------------------------------------
     # Image List & Preview
     # ------------------------------------------------------------------
+    def _clear_preview(self, text: str = "点击上方列表中的图片可在此预览") -> None:
+        self.preview_ctk_image = None
+        self.preview_label.configure(image=None, text=text)
+        # Work around CustomTkinter keeping stale tk PhotoImage reference on underlying label
+        if hasattr(self.preview_label, "_label"):
+            self.preview_label._label.configure(image="")
+
     def _add_images(self) -> None:
         exts = " ".join(f"*{e}" for e in sorted(SUPPORTED_IMAGE_EXTS))
         files = filedialog.askopenfilenames(
@@ -716,9 +766,10 @@ class VocabExtractorApp(ctk.CTk):
                 self.image_paths.append(p)
                 existing.add(p.resolve())
                 added += 1
-        self._render_image_list()
         if added and self.image_paths and not self.selected_preview_path:
             self._show_preview(self.image_paths[0])
+        else:
+            self._render_image_list()
         self._log(f"已添加 {added} 张图片（当前共 {len(self.image_paths)} 张）。")
 
     def _add_folder(self) -> None:
@@ -737,16 +788,16 @@ class VocabExtractorApp(ctk.CTk):
                 self.image_paths.append(p)
                 existing.add(p.resolve())
                 added += 1
-        self._render_image_list()
         if added and self.image_paths and not self.selected_preview_path:
             self._show_preview(self.image_paths[0])
+        else:
+            self._render_image_list()
         self._log(f"从文件夹导入 {added} 张图片（当前共 {len(self.image_paths)} 张）。")
 
     def _clear_images(self) -> None:
         self.image_paths.clear()
         self.selected_preview_path = None
-        self.preview_ctk_image = None
-        self.preview_label.configure(image=None, text="点击上方列表中的图片可在此预览")
+        self._clear_preview()
         self._render_image_list()
 
     def _remove_image(self, path: Path) -> None:
@@ -754,10 +805,9 @@ class VocabExtractorApp(ctk.CTk):
         if self.selected_preview_path == path:
             if self.image_paths:
                 self._show_preview(self.image_paths[0])
-            else:
-                self.selected_preview_path = None
-                self.preview_ctk_image = None
-                self.preview_label.configure(image=None, text="点击上方列表中的图片可在此预览")
+                return
+            self.selected_preview_path = None
+            self._clear_preview()
         self._render_image_list()
 
     def _render_image_list(self) -> None:
@@ -822,7 +872,7 @@ class VocabExtractorApp(ctk.CTk):
                 self.preview_ctk_image = ctk.CTkImage(light_image=im.copy(), dark_image=im.copy(), size=(w, h))
                 self.preview_label.configure(image=self.preview_ctk_image, text="")
         except Exception as exc:
-            self.preview_label.configure(image=None, text=f"无法预览: {exc}")
+            self._clear_preview(f"无法预览: {exc}")
 
     # ------------------------------------------------------------------
     # Config Save & Extraction Worker
@@ -834,15 +884,13 @@ class VocabExtractorApp(ctk.CTk):
             "PROVIDER": provider,
             "ONLINE_FALLBACK": "false" if self.offline_var.get() else "true",
         }
-        if provider == "bailian":
-            key = self.api_key_entry.get().strip()
-            if key:
-                updates["DASHSCOPE_API_KEY"] = key
-            if model:
-                updates["DASHSCOPE_MODEL"] = model
-        else:
-            if model:
-                updates["OLLAMA_MODEL"] = model
+        key = self.api_key_entry.get().strip()
+        if key and key != "你的阿里云百炼API_KEY":
+            updates["DASHSCOPE_API_KEY"] = key
+        if provider == "bailian" and model:
+            updates["DASHSCOPE_MODEL"] = model
+        elif provider == "ollama" and model:
+            updates["OLLAMA_MODEL"] = model
 
         env_path = save_env_settings(updates)
         self.cfg = load_config()
@@ -889,13 +937,18 @@ class VocabExtractorApp(ctk.CTk):
         self._log("=" * 48)
         self._log(f"开始任务 | 引擎: {config.provider} / {config.model} | 图片: {len(images)} 张")
 
+        def on_dict_progress(msg: str, frac: float | None) -> None:
+            self._log_async(msg)
+            if frac is not None:
+                self._safe_after(lambda p=0.05 + 0.1 * frac: self.progress_bar.set(p))
+
         def worker() -> None:
             try:
                 if not config.dict_db_path.exists():
                     self._log_async("未检测到本地词库，正在自动下载初始化 ECDICT...")
                     try:
-                        setup_ecdict(config.dict_db_path, full=True)
-                        self.after(0, self._refresh_dict_badge)
+                        setup_ecdict(config.dict_db_path, full=True, progress_cb=on_dict_progress)
+                        self._safe_after(self._refresh_dict_badge)
                     except Exception as exc:
                         self._log_async(f"[警告] 词库下载失败 ({exc})，将仅尝试在线查词。")
 
@@ -906,14 +959,14 @@ class VocabExtractorApp(ctk.CTk):
                 for idx, img in enumerate(images, start=1):
                     self._log_async(f"[{idx}/{len(images)}] 正在识别: {img.name} ...")
                     try:
-                        marks = extractor.extract_from_image(img)
+                        marks = extractor.extract_from_image(img, log_cb=self._log_async)
                         succeeded += 1
                         self._log_async(f"  -> 提取到 {len(marks)} 个彩色标记候选")
                         all_marks.extend(marks)
                     except Exception as exc:
                         self._log_async(f"  -> [失败] {img.name}: {exc}")
-                    prog = 0.1 + 0.65 * (idx / len(images))
-                    self.after(0, lambda p=prog: self.progress_bar.set(p))
+                    prog = 0.15 + 0.60 * (idx / len(images))
+                    self._safe_after(lambda p=prog: self.progress_bar.set(p))
 
                 if succeeded == 0:
                     raise RuntimeError("所有图片识别均失败，请检查 API Key、网络或本地 Ollama 服务是否已启动。")
@@ -932,7 +985,7 @@ class VocabExtractorApp(ctk.CTk):
                         records.append(VocabRecord(candidate=cand, entry=entry))
                         if candidates:
                             prog = 0.75 + 0.2 * (i / len(candidates))
-                            self.after(0, lambda p=prog: self.progress_bar.set(p))
+                            self._safe_after(lambda p=prog: self.progress_bar.set(p))
                 finally:
                     dict_service.close()
 
@@ -958,6 +1011,7 @@ class VocabExtractorApp(ctk.CTk):
                 def on_success() -> None:
                     self.last_output_path = saved
                     self.last_wordbook_text = txt
+                    self._has_result = True
                     self.stat_found.configure(text=str(found_cnt))
                     self.stat_uncertain.configure(text=str(uncertain_cnt))
                     self.stat_missed.configure(text=str(miss_cnt))
@@ -967,15 +1021,17 @@ class VocabExtractorApp(ctk.CTk):
                     self.progress_bar.set(1.0)
                     self.tabs.set("生词本预览")
 
-                self.after(0, on_success)
+                self._safe_after(on_success)
             except Exception as exc:
-                self._log_async(f"[错误] {exc}")
-                self.after(0, lambda msg=str(exc): messagebox.showerror("提取失败", msg))
+                err_msg = str(exc)
+                self._log_async(f"[错误] {err_msg}")
+                self._safe_after(lambda msg=err_msg: messagebox.showerror("提取失败", msg))
             finally:
                 def reset_btn() -> None:
                     self.is_running = False
                     self.run_btn.configure(state="normal", text="开始提取生词本")
-                self.after(0, reset_btn)
+
+                self._safe_after(reset_btn)
 
         threading.Thread(target=worker, daemon=True).start()
 
@@ -983,6 +1039,9 @@ class VocabExtractorApp(ctk.CTk):
     # Output Actions
     # ------------------------------------------------------------------
     def _copy_wordbook(self) -> None:
+        if not self._has_result:
+            messagebox.showinfo("提示", "请先运行提取生成生词本内容。")
+            return
         text = self.preview_textbox.get("1.0", "end").strip()
         if not text:
             return
@@ -991,6 +1050,9 @@ class VocabExtractorApp(ctk.CTk):
         self._log("已复制生词本内容到剪贴板。")
 
     def _save_as(self) -> None:
+        if not self._has_result:
+            messagebox.showinfo("提示", "请先运行提取生成生词本内容。")
+            return
         text = self.preview_textbox.get("1.0", "end").strip()
         if not text:
             messagebox.showinfo("提示", "当前没有可保存的内容。")

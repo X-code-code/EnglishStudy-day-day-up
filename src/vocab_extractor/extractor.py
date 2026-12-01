@@ -2,6 +2,7 @@ from __future__ import annotations
 
 import json
 import re
+from collections.abc import Callable
 from dataclasses import dataclass
 from pathlib import Path
 from openai import OpenAI
@@ -85,10 +86,18 @@ class VisionWordExtractor:
             timeout=120.0,
         )
 
-    def extract_from_image(self, image_path: str | Path) -> list[ExtractedMark]:
+    def extract_from_image(
+        self,
+        image_path: str | Path,
+        log_cb: Callable[[str], None] | None = None,
+    ) -> list[ExtractedMark]:
         path = Path(image_path)
         data_url, (w, h) = prepare_image_data_url(path, max_side=self.config.max_image_side)
-        print(f"  -> 图片预处理完成: {w}x{h}")
+        msg = f"  -> 图片预处理完成: {w}x{h}"
+        if log_cb:
+            log_cb(msg)
+        else:
+            print(msg)
 
         response = self.client.chat.completions.create(
             model=self.config.model,
