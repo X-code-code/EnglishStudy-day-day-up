@@ -43,6 +43,102 @@ class ExtractedMark:
     source_image: str = ""
 
 
+_NON_CHAT_KEYWORDS = (
+    "embedding",
+    "rerank",
+    "wanx",
+    "wan2",
+    "flux",
+    "stable-diffusion",
+    "cosyvoice",
+    "paraformer",
+    "sambert",
+    "sensevoice",
+    "tts",
+    "asr",
+    "whisper",
+    "bge-",
+    "gte-",
+)
+
+_VISION_RE = re.compile(
+    r"(?:^|[-_.:/])(vl|vision|qvq|omni|ocr|llava|pixtral|internvl|minicpm[-_]?v|glm[-_]?4v|gemma3|gpt[-_]?4o|gemini)(?:$|[-_.:/0-9])",
+    re.IGNORECASE,
+)
+
+_PREFERRED_VISION_ORDER = (
+    "qwen-vl-plus",
+    "qwen-vl-max",
+    "qwen-vl-ocr",
+    "qwen2.5-vl-72b-instruct",
+    "qwen2.5-vl-7b-instruct",
+    "qwen2.5vl:7b",
+    "qwen2.5vl:3b",
+)
+
+
+def is_vision_model_id(model_id: str) -> bool:
+    """Heuristically identify vision-capable chat models while excluding embedding/TTS/image-gen models."""
+    lower = model_id.lower()
+    if any(bad in lower for bad in _NON_CHAT_KEYWORDS):
+        return False
+    if "vl" in lower and ("qwen" in lower or "intern" in lower or "glm" in lower or "deepseek" in lower):
+        return True
+    return bool(_VISION_RE.search(lower))
+
+
+def sort_vision_models(model_ids: list[str]) -> list[str]:
+    """Deduplicate and sort models with recommended vision models first."""
+    seen: set[str] = set()
+    uniq: list[str] = []
+    for m in model_ids:
+        m = m.strip()
+        if m and m not in seen:
+            seen.add(m)
+            uniq.append(m)
+
+    pref_rank = {name: idx for idx, name in enumerate(_PREFERRED_VISION_ORDER)}
+
+    def _key(name: str) -> tuple[int, int, str]:
+        lower = name.lower()
+        if lower in pref_rank:
+            return (0, pref_rank[lower], lower)
+        # Prefer latest/plus/max/ocr qwen-vl variants next
+        if "qwen" in lower and "vl" in lower:
+            if "latest" in lower or "plus" in lower or "max" in lower or "ocr" in lower:
+                return (1, 0, lower)
+            return (1, 1, lower)
+        return (2, 0, lower)
+
+    return sorted(uniq, key=_key)
+
+
+def list_available_models(
+    provider: str,
+    api_key: str,
+    base_url: str,
+    timeout: float = 15.0,
+) -> tuple[list[str], list[str]]:
+    """
+    Query the provider's OpenAI-compatible `/models` endpoint.
+    Returns `(vision_models, all_models)`.
+    """
+    if provider == "bailian" and (not api_key or api_key == "你的阿里云百炼API_KEY"):
+        raise ValueError("请先填入有效的阿里云百炼 API Key")
+
+    client = OpenAI(
+        api_key=api_key or "ollama",
+        base_url=base_url,
+        timeout=timeout,
+        max_retries=0,
+    )
+    resp = client.models.list()
+    all_ids = [getattr(m, "id", "").strip() for m in getattr(resp, "data", []) if getattr(m, "id", "").strip()]
+    all_sorted = sort_vision_models(all_ids)
+    vision_models = [m for m in all_sorted if is_vision_model_id(m)]
+    return vision_models, all_sorted
+
+
 def _parse_json_response(raw_text: str) -> list[dict]:
     """Extract JSON payload robustly even if wrapped in markdown code fences."""
     text = raw_text.strip()

@@ -1,6 +1,7 @@
 from __future__ import annotations
 
 import os
+import queue
 import subprocess
 import sys
 import threading
@@ -19,7 +20,7 @@ from .config import load_config, save_env_settings
 from .dictionary import DictionaryService
 from .ecdict_setup import setup_ecdict
 from .exporter import VocabRecord, format_wordbook_txt, save_wordbook_txt
-from .extractor import ExtractedMark, VisionWordExtractor
+from .extractor import ExtractedMark, VisionWordExtractor, list_available_models
 from .image_utils import SUPPORTED_IMAGE_EXTS, collect_images
 
 
@@ -68,6 +69,12 @@ class VocabExtractorApp(ctk.CTk):
         self.is_running: bool = False
         self._closing: bool = False
         self._show_key: bool = False
+        self._detect_seq: int = 0
+        self._detect_debounce_id: str | None = None
+        self._last_checked_key: str = ""
+        self._detected_models_cache: dict[str, list[str]] = {}
+        self._ui_queue: queue.SimpleQueue[Callable[[], None]] = queue.SimpleQueue()
+        self._poll_job_id: str | None = None
 
         # Load current config
         try:
@@ -79,22 +86,48 @@ class VocabExtractorApp(ctk.CTk):
         self._sync_provider_ui()
         self._refresh_dict_badge()
         self._log("就绪。请添加带彩色笔标记的试卷/文章照片，然后点击“开始提取生词本”。")
+        self._poll_ui_queue()
+        # Auto-detect models on startup if key is already configured or using local Ollama
+        self._detect_models(silent_if_empty=True)
 
     # ------------------------------------------------------------------
     # Lifecycle & Thread-Safe UI Helpers
     # ------------------------------------------------------------------
     def _on_close(self) -> None:
         self._closing = True
+        for job_id in (self._detect_debounce_id, self._poll_job_id):
+            if job_id is not None:
+                try:
+                    self.after_cancel(job_id)
+                except tk.TclError:
+                    pass
+        self._detect_debounce_id = None
+        self._poll_job_id = None
         self.destroy()
 
-    def _safe_after(self, callback: Callable[[], None]) -> None:
+    def _poll_ui_queue(self) -> None:
         if self._closing:
             return
-        try:
-            if self.winfo_exists():
-                self.after(0, callback)
-        except (tk.TclError, RuntimeError):
-            pass
+        while True:
+            try:
+                cb = self._ui_queue.get_nowait()
+            except queue.Empty:
+                break
+            try:
+                cb()
+            except (tk.TclError, RuntimeError):
+                pass
+        if not self._closing:
+            try:
+                self._poll_job_id = self.after(40, self._poll_ui_queue)
+            except (tk.TclError, RuntimeError):
+                pass
+
+    def _safe_after(self, callback: Callable[[], None]) -> None:
+        """Thread-safe dispatch to the Tk main thread via queue."""
+        if self._closing:
+            return
+        self._ui_queue.put(callback)
 
     def _font(self, size: int, weight: str = "normal") -> ctk.CTkFont:
         return ctk.CTkFont(family=FONT_FAMILY, size=size, weight=weight)
@@ -326,32 +359,14 @@ class VocabExtractorApp(ctk.CTk):
         self.provider_seg.set("本地 Ollama (4060)" if self.cfg.provider == "ollama" else "阿里云百炼")
         self.provider_seg.grid(row=1, column=0, sticky="ew", padx=16, pady=(0, 10))
 
-        ctk.CTkLabel(
-            cfg_card,
-            text="视觉模型",
-            font=self._font(12),
-            text_color=TEXT_SECONDARY,
-        ).grid(row=2, column=0, sticky="w", padx=16, pady=(2, 4))
-
-        self.model_combo = ctk.CTkComboBox(
-            cfg_card,
-            values=BAILIAN_MODELS,
-            font=self._font(12),
-            height=34,
-            corner_radius=8,
-            border_color=BORDER_SUBTLE,
-        )
-        self.model_combo.set(self.cfg.model)
-        self.model_combo.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 10))
-
-        # API Key row (shown for Bailian; always prefill from env if available)
+        # API Key row (placed ABOVE model selector so filling key auto-detects models)
         self.key_container = ctk.CTkFrame(cfg_card, fg_color="transparent")
-        self.key_container.grid(row=4, column=0, sticky="ew", padx=16, pady=(0, 10))
+        self.key_container.grid(row=2, column=0, sticky="ew", padx=16, pady=(0, 10))
         self.key_container.grid_columnconfigure(0, weight=1)
 
         ctk.CTkLabel(
             self.key_container,
-            text="阿里云百炼 API Key (DASHSCOPE_API_KEY)",
+            text="阿里云百炼 API Key（填完自动检测可用模型）",
             font=self._font(12),
             text_color=TEXT_SECONDARY,
         ).grid(row=0, column=0, columnspan=2, sticky="w", pady=(0, 4))
@@ -369,6 +384,9 @@ class VocabExtractorApp(ctk.CTk):
         if saved_bailian_key and saved_bailian_key != "你的阿里云百炼API_KEY":
             self.api_key_entry.insert(0, saved_bailian_key)
         self.api_key_entry.grid(row=1, column=0, sticky="ew", padx=(0, 6))
+        self.api_key_entry.bind("<KeyRelease>", self._on_api_key_edited)
+        self.api_key_entry.bind("<FocusOut>", self._on_api_key_commit)
+        self.api_key_entry.bind("<Return>", self._on_api_key_commit)
 
         self.toggle_key_btn = ctk.CTkButton(
             self.key_container,
@@ -386,6 +404,58 @@ class VocabExtractorApp(ctk.CTk):
         )
         self.toggle_key_btn.grid(row=1, column=1)
 
+        # Model selection + manual detect button
+        model_label_row = ctk.CTkFrame(cfg_card, fg_color="transparent")
+        model_label_row.grid(row=3, column=0, sticky="ew", padx=16, pady=(0, 4))
+        model_label_row.grid_columnconfigure(0, weight=1)
+
+        ctk.CTkLabel(
+            model_label_row,
+            text="视觉模型（自动筛选可用识图模型）",
+            font=self._font(12),
+            text_color=TEXT_SECONDARY,
+        ).grid(row=0, column=0, sticky="w")
+
+        model_row = ctk.CTkFrame(cfg_card, fg_color="transparent")
+        model_row.grid(row=4, column=0, sticky="ew", padx=16, pady=(0, 4))
+        model_row.grid_columnconfigure(0, weight=1)
+
+        self.model_combo = ctk.CTkComboBox(
+            model_row,
+            values=BAILIAN_MODELS,
+            font=self._font(12),
+            height=34,
+            corner_radius=8,
+            border_color=BORDER_SUBTLE,
+        )
+        self.model_combo.set(self.cfg.model)
+        self.model_combo.grid(row=0, column=0, sticky="ew", padx=(0, 6))
+
+        self.detect_models_btn = ctk.CTkButton(
+            model_row,
+            text="检测",
+            width=54,
+            height=34,
+            corner_radius=8,
+            font=self._font(12),
+            fg_color=BG_SUBTLE,
+            hover_color=BORDER_SUBTLE,
+            text_color=TEXT_PRIMARY,
+            border_width=1,
+            border_color=BORDER_SUBTLE,
+            command=lambda: self._detect_models(silent_if_empty=False, force=True),
+        )
+        self.detect_models_btn.grid(row=0, column=1)
+
+        self.model_status_label = ctk.CTkLabel(
+            cfg_card,
+            text="填入 API Key 后将自动检测可用视觉模型",
+            font=self._font(11),
+            text_color=TEXT_SECONDARY,
+            anchor="w",
+        )
+        self.model_status_label.grid(row=5, column=0, sticky="ew", padx=16, pady=(0, 8))
+
         self.dedup_var = ctk.BooleanVar(value=True)
         self.offline_var = ctk.BooleanVar(value=not self.cfg.online_fallback)
 
@@ -397,7 +467,7 @@ class VocabExtractorApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             checkbox_width=18,
             checkbox_height=18,
-        ).grid(row=5, column=0, sticky="w", padx=16, pady=(2, 6))
+        ).grid(row=6, column=0, sticky="w", padx=16, pady=(2, 6))
 
         ctk.CTkCheckBox(
             cfg_card,
@@ -407,7 +477,7 @@ class VocabExtractorApp(ctk.CTk):
             text_color=TEXT_PRIMARY,
             checkbox_width=18,
             checkbox_height=18,
-        ).grid(row=6, column=0, sticky="w", padx=16, pady=(0, 10))
+        ).grid(row=7, column=0, sticky="w", padx=16, pady=(0, 10))
 
         ctk.CTkButton(
             cfg_card,
@@ -421,7 +491,7 @@ class VocabExtractorApp(ctk.CTk):
             border_width=1,
             border_color=BORDER_SUBTLE,
             command=self._save_config_clicked,
-        ).grid(row=7, column=0, sticky="ew", padx=16, pady=(0, 14))
+        ).grid(row=8, column=0, sticky="ew", padx=16, pady=(0, 14))
 
         # ---- Primary Run Action ----
         self.run_btn = ctk.CTkButton(
@@ -651,19 +721,170 @@ class VocabExtractorApp(ctk.CTk):
 
     def _on_provider_change(self, _val: str) -> None:
         self._sync_provider_ui()
+        self._detect_models(silent_if_empty=True)
 
     def _sync_provider_ui(self) -> None:
         provider = self._current_provider()
         if provider == "bailian":
-            self.model_combo.configure(values=BAILIAN_MODELS)
-            if self.model_combo.get() not in BAILIAN_MODELS:
-                self.model_combo.set(os.getenv("DASHSCOPE_MODEL", "qwen-vl-plus"))
+            cached = self._detected_models_cache.get("bailian") or BAILIAN_MODELS
+            self.model_combo.configure(values=cached)
+            if self.model_combo.get() not in cached:
+                pref = os.getenv("DASHSCOPE_MODEL", "qwen-vl-plus")
+                self.model_combo.set(pref if pref in cached else cached[0])
             self.key_container.grid()
+            if "bailian" in self._detected_models_cache:
+                self.model_status_label.configure(
+                    text=f"✓ 已加载 {len(cached)} 个可用视觉模型",
+                    text_color=SUCCESS_FG,
+                )
+            else:
+                self.model_status_label.configure(
+                    text="填入 API Key 后将自动检测可用视觉模型",
+                    text_color=TEXT_SECONDARY,
+                )
         else:
-            self.model_combo.configure(values=OLLAMA_MODELS)
-            if self.model_combo.get() not in OLLAMA_MODELS:
-                self.model_combo.set(os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b"))
+            cached = self._detected_models_cache.get("ollama") or OLLAMA_MODELS
+            self.model_combo.configure(values=cached)
+            if self.model_combo.get() not in cached:
+                pref = os.getenv("OLLAMA_MODEL", "qwen2.5vl:7b")
+                self.model_combo.set(pref if pref in cached else cached[0])
             self.key_container.grid_remove()
+            if "ollama" in self._detected_models_cache:
+                self.model_status_label.configure(
+                    text=f"✓ 已加载 {len(cached)} 个本地 Ollama 模型",
+                    text_color=SUCCESS_FG,
+                )
+            else:
+                self.model_status_label.configure(
+                    text="点击“检测”可读取本机 Ollama 已安装的模型",
+                    text_color=TEXT_SECONDARY,
+                )
+
+    def _on_api_key_edited(self, _event=None) -> None:
+        if self._current_provider() != "bailian":
+            return
+        if self._detect_debounce_id is not None:
+            try:
+                self.after_cancel(self._detect_debounce_id)
+            except tk.TclError:
+                pass
+            self._detect_debounce_id = None
+
+        key = self.api_key_entry.get().strip()
+        if len(key) >= 12 and key != "你的阿里云百炼API_KEY" and key != self._last_checked_key:
+            self._detect_debounce_id = self.after(
+                800, lambda: self._detect_models(silent_if_empty=True)
+            )
+
+    def _on_api_key_commit(self, _event=None) -> None:
+        if self._current_provider() != "bailian":
+            return
+        if self._detect_debounce_id is not None:
+            try:
+                self.after_cancel(self._detect_debounce_id)
+            except tk.TclError:
+                pass
+            self._detect_debounce_id = None
+        key = self.api_key_entry.get().strip()
+        if len(key) >= 12 and key != "你的阿里云百炼API_KEY" and key != self._last_checked_key:
+            self._detect_models(silent_if_empty=True)
+
+    def _detect_models(self, silent_if_empty: bool = False, force: bool = False) -> None:
+        provider = self._current_provider()
+        key = self.api_key_entry.get().strip()
+
+        if provider == "bailian":
+            if not key or key == "你的阿里云百炼API_KEY":
+                if not silent_if_empty:
+                    self.model_status_label.configure(
+                        text="请先在上方填入阿里云百炼 API Key",
+                        text_color=WARN_FG,
+                    )
+                return
+            if not force and key == self._last_checked_key and "bailian" in self._detected_models_cache:
+                return
+            base_url = os.getenv(
+                "DASHSCOPE_BASE_URL",
+                "https://dashscope.aliyuncs.com/compatible-mode/v1",
+            ).strip()
+        else:
+            base_url = os.getenv("OLLAMA_BASE_URL", "http://localhost:11434/v1").strip()
+            key = os.getenv("OLLAMA_API_KEY", "ollama").strip() or "ollama"
+
+        self._detect_seq += 1
+        seq = self._detect_seq
+        self.detect_models_btn.configure(state="disabled", text="...")
+        self.model_status_label.configure(
+            text="正在检测可用模型..." if provider == "bailian" else "正在连接本地 Ollama 检测已装模型...",
+            text_color=TEXT_SECONDARY,
+        )
+
+        def worker() -> None:
+            try:
+                vision_models, all_models = list_available_models(
+                    provider=provider,
+                    api_key=key,
+                    base_url=base_url,
+                )
+            except Exception as exc:
+                err_raw = str(exc)
+                if "401" in err_raw or "Authentication" in err_raw or "InvalidApiKey" in err_raw:
+                    friendly = "API Key 无效（401 认证失败），请检查后重试"
+                elif provider == "ollama" and ("Connection" in err_raw or "refused" in err_raw or "11434" in err_raw):
+                    friendly = "未检测到本地 Ollama 服务（请先启动 Ollama）"
+                else:
+                    first_line = err_raw.splitlines()[0] if err_raw else "未知错误"
+                    friendly = f"检测失败：{first_line[:60]}"
+
+                def on_err() -> None:
+                    if seq != self._detect_seq or self._current_provider() != provider:
+                        return
+                    self.detect_models_btn.configure(state="normal", text="检测")
+                    self.model_status_label.configure(text=f"✗ {friendly}", text_color=DANGER_FG)
+                    self._log(f"[模型检测] {provider}: {friendly}")
+
+                self._safe_after(on_err)
+                return
+
+            def on_ok() -> None:
+                if seq != self._detect_seq or self._current_provider() != provider:
+                    return
+                self.detect_models_btn.configure(state="normal", text="检测")
+                if provider == "bailian":
+                    self._last_checked_key = key
+
+                chosen_list = vision_models if vision_models else all_models
+                if not chosen_list:
+                    fallback = BAILIAN_MODELS if provider == "bailian" else OLLAMA_MODELS
+                    self.model_combo.configure(values=fallback)
+                    tip = (
+                        "连接成功，但本机尚未拉取模型（可运行 ollama pull qwen2.5vl:7b）"
+                        if provider == "ollama"
+                        else "验证成功，但接口未返回模型列表，可手动输入模型名"
+                    )
+                    self.model_status_label.configure(text=f"⚠ {tip}", text_color=WARN_FG)
+                    self._log(f"[模型检测] {tip}")
+                    return
+
+                self._detected_models_cache[provider] = chosen_list
+                current = self.model_combo.get().strip()
+                self.model_combo.configure(values=chosen_list)
+                if current in chosen_list:
+                    self.model_combo.set(current)
+                else:
+                    self.model_combo.set(chosen_list[0])
+
+                if vision_models:
+                    status_text = f"✓ 已检测到 {len(vision_models)} 个可用视觉模型（共 {len(all_models)} 个）"
+                else:
+                    status_text = f"✓ 已检测到 {len(all_models)} 个模型（请确认所选模型支持识图）"
+
+                self.model_status_label.configure(text=status_text, text_color=SUCCESS_FG)
+                self._log(f"[模型检测] {provider}: {status_text}，当前选中: {self.model_combo.get()}")
+
+            self._safe_after(on_ok)
+
+        threading.Thread(target=worker, daemon=True).start()
 
     def _toggle_api_key_visibility(self) -> None:
         self._show_key = not self._show_key

@@ -10,7 +10,12 @@ from vocab_extractor.cli import resolve_output_path
 from vocab_extractor.dictionary import DictionaryService
 from vocab_extractor.ecdict_setup import init_db_from_csv_bytes
 from vocab_extractor.exporter import VocabRecord, format_wordbook_txt
-from vocab_extractor.extractor import ExtractedMark, _parse_json_response
+from vocab_extractor.extractor import (
+    ExtractedMark,
+    _parse_json_response,
+    is_vision_model_id,
+    sort_vision_models,
+)
 from vocab_extractor.image_utils import prepare_image_data_url
 
 
@@ -157,6 +162,32 @@ class TestVocabExtractorCore(unittest.TestCase):
             self.assertIn("zzzzword", txt)
         finally:
             svc.close()
+
+
+    def test_vision_model_filtering_and_sorting(self) -> None:
+        raw = [
+            "qwen-turbo",
+            "text-embedding-v3",
+            "wanx-v1",
+            "qwen2.5-vl-7b-instruct",
+            "qwen-vl-max",
+            "qwen-vl-plus",
+            "qwen-vl-ocr",
+            "qvq-72b-preview",
+            "qwen2.5vl:7b",
+            "cosyvoice-v1",
+        ]
+        vision = [m for m in sort_vision_models(raw) if is_vision_model_id(m)]
+        self.assertEqual(
+            vision[:4],
+            ["qwen-vl-plus", "qwen-vl-max", "qwen-vl-ocr", "qwen2.5-vl-7b-instruct"],
+        )
+        self.assertIn("qvq-72b-preview", vision)
+        self.assertIn("qwen2.5vl:7b", vision)
+        self.assertNotIn("qwen-turbo", vision)
+        self.assertNotIn("text-embedding-v3", vision)
+        self.assertNotIn("wanx-v1", vision)
+        self.assertNotIn("cosyvoice-v1", vision)
 
 
 if __name__ == "__main__":
