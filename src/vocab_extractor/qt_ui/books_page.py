@@ -110,7 +110,7 @@ class WordRowDelegate(QStyledItemDelegate):
         elif item.get("status") == "mastered":
             badge, badge_bg, badge_fg = "已掌握", QColor("#DCFCE7"), QColor("#16A34A")
         elif item.get("status") == "learning":
-            badge, badge_bg, badge_fg = "学习中", QColor("#EFF6FF"), QColor("#2563EB")
+            badge, badge_bg, badge_fg = "学习中", QColor("#EAEFF9"), QColor("#1D4ED8")
 
         if badge:
             bw = fm.horizontalAdvance(badge) + 12
@@ -122,14 +122,14 @@ class WordRowDelegate(QStyledItemDelegate):
             painter.drawText(brect, Qt.AlignmentFlag.AlignCenter, badge)
 
         # Meaning line
-        painter.setPen(QColor("#475569"))
+        painter.setPen(QColor("#57534E"))
         meaning = item.get("primary_meaning", "")
         elided = fm.elidedText(meaning, Qt.TextElideMode.ElideRight, max(120, rect.width() - 80))
         painter.drawText(rect.left() + 16, rect.top() + 34, rect.width() - 70, 22, Qt.AlignmentFlag.AlignVCenter, elided)
 
         # Right speaker hint
-        painter.setPen(QColor("#2563EB"))
-        painter.drawText(rect.right() - 42, rect.top(), 30, rect.height(), Qt.AlignmentFlag.AlignCenter, "🔊")
+        painter.setPen(QColor("#1D4ED8"))
+        painter.drawText(rect.right() - 42, rect.top(), 30, rect.height(), Qt.AlignmentFlag.AlignCenter, "发音")
         painter.restore()
 
 
@@ -281,12 +281,12 @@ class BooksPageWidget(QWidget):
         dw_lay.setContentsMargins(0, 0, 0, 0)
         dw_lay.setSpacing(0)
         top_bar = QFrame()
-        top_bar.setStyleSheet("background:#FFFFFF; border-bottom:1px solid #E2E8F0;")
+        top_bar.setStyleSheet("background:#FFFFFF; border-bottom:1px solid #E8E4DA;")
         tb_lay = QHBoxLayout(top_bar)
         tb_lay.setContentsMargins(16, 8, 16, 8)
         back_b = QPushButton("‹ 返回词表")
         back_b.setObjectName("GhostBtn")
-        back_b.setStyleSheet("color:#2563EB; font-weight:700;")
+        back_b.setStyleSheet("color:#1D4ED8; font-weight:700;")
         back_b.setCursor(Qt.CursorShape.PointingHandCursor)
         back_b.clicked.connect(lambda: self.stack.setCurrentIndex(0))
         tb_lay.addWidget(back_b)
@@ -325,14 +325,14 @@ class BooksPageWidget(QWidget):
             btn.setStyleSheet(
                 f"""
                 QPushButton {{
-                    background: {'#EFF6FF' if is_sel else '#FFFFFF'};
-                    border: 1.5px solid {'#2563EB' if is_sel else '#E2E8F0'};
+                    background: {'#EAEFF9' if is_sel else '#FFFFFF'};
+                    border: 1.5px solid {'#1D4ED8' if is_sel else '#E8E4DA'};
                     border-radius: 12px;
                     padding: 8px 14px;
                     text-align: left;
                     font-size: 12px;
                     font-weight: {'700' if is_sel else '600'};
-                    color: #0F172A;
+                    color: #1C1917;
                 }}
                 QPushButton:hover {{ border-color: #93C5FD; }}
                 """

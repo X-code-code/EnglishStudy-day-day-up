@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QProgressBar,
     QPushButton,
     QSizePolicy,
     QStackedWidget,
@@ -124,11 +125,11 @@ class OptionButtonCard(QFrame):
             self.mark_lbl.setVisible(True)
         else:
             self.setStyleSheet(
-                "OptionButtonCard { background-color: #FFFFFF; border: 1px solid #E8ECF2; border-radius: 14px; }"
-                "OptionButtonCard:hover { border-color: #CBD5E1; background-color: #FAFCFF; }"
+                "OptionButtonCard { background-color: #FFFFFF; border: 1px solid #E8E4DA; border-radius: 14px; }"
+                "OptionButtonCard:hover { border-color: #C7C1B5; background-color: #FCFBF8; }"
             )
             self.reveal_lbl.setVisible(False)
-            self.meaning_lbl.setStyleSheet("font-size: 15px; color: #1E293B; border: none; background: transparent;")
+            self.meaning_lbl.setStyleSheet("font-size: 15px; color: #1C1917; border: none; background: transparent;")
             self.mark_lbl.setVisible(False)
 
     def mousePressEvent(self, event) -> None:
@@ -527,25 +528,31 @@ class StudyArenaWidget(QWidget):
         top_lay.addWidget(back_btn)
 
         self.choice_remain_lbl = QLabel("需学习 10")
-        self.choice_remain_lbl.setStyleSheet("font-size: 14px; color: #64748B;")
+        self.choice_remain_lbl.setStyleSheet("font-size: 13px; font-weight: 600; color: #78716C;")
         top_lay.addWidget(self.choice_remain_lbl)
 
         self.choice_last_lbl = QLabel("")
-        self.choice_last_lbl.setStyleSheet("font-size: 13px; color: #94A3B8; padding-left: 10px;")
+        self.choice_last_lbl.setStyleSheet("font-size: 12px; color: #A8A29E; padding-left: 10px;")
         top_lay.addWidget(self.choice_last_lbl, 1)
 
         self.hide_sent_btn = QPushButton("隐藏例句")
         self.hide_sent_btn.setObjectName("GhostBtn")
-        self.hide_sent_btn.setStyleSheet("font-size: 12px; color: #64748B; padding: 4px 10px;")
+        self.hide_sent_btn.setStyleSheet("font-size: 12px; color: #78716C; padding: 4px 10px;")
         self.hide_sent_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.hide_sent_btn.clicked.connect(self._toggle_hide_sentence)
         top_lay.addWidget(self.hide_sent_btn)
         lay.addLayout(top_lay)
 
+        self.choice_prog = QProgressBar()
+        self.choice_prog.setFixedHeight(3)
+        self.choice_prog.setTextVisible(False)
+        self.choice_prog.setValue(0)
+        lay.addWidget(self.choice_prog)
+
         self.banner_lbl = QLabel("")
         self.banner_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.banner_lbl.setStyleSheet(
-            "background: #EFF6FF; color: #1D4ED8; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 8px;"
+            "background: #EAEFF9; color: #1D4ED8; font-size: 13px; font-weight: 600; padding: 7px 14px; border-radius: 8px;"
         )
         self.banner_lbl.setVisible(False)
         lay.addWidget(self.banner_lbl)
@@ -557,7 +564,7 @@ class StudyArenaWidget(QWidget):
 
         self.hero_word_lbl = QLabel("")
         self.hero_word_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.hero_word_lbl.setStyleSheet("font-size: 40px; font-weight: 700; color: #161B26;")
+        self.hero_word_lbl.setStyleSheet("font-size: 42px; font-weight: 700; color: #1C1917;")
         hero.addWidget(self.hero_word_lbl)
 
         ph_row = QHBoxLayout()
@@ -634,19 +641,22 @@ class StudyArenaWidget(QWidget):
         lay.setAlignment(Qt.AlignmentFlag.AlignCenter)
         lay.setSpacing(14)
 
-        emoji = QLabel("🎉")
-        emoji.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        emoji.setStyleSheet("font-size: 52px;")
-        lay.addWidget(emoji)
+        done_badge = QLabel("✓")
+        done_badge.setFixedSize(64, 64)
+        done_badge.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        done_badge.setStyleSheet(
+            "background-color: #DCFCE7; color: #15803D; border-radius: 32px; font-size: 28px; font-weight: 700;"
+        )
+        lay.addWidget(done_badge, 0, Qt.AlignmentFlag.AlignCenter)
 
         self.done_title_lbl = QLabel("本组已完成")
         self.done_title_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.done_title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #0F172A;")
+        self.done_title_lbl.setStyleSheet("font-size: 22px; font-weight: 700; color: #1C1917;")
         lay.addWidget(self.done_title_lbl)
 
         self.done_sub_lbl = QLabel("")
         self.done_sub_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.done_sub_lbl.setStyleSheet("font-size: 14px; color: #64748B;")
+        self.done_sub_lbl.setStyleSheet("font-size: 14px; color: #78716C;")
         lay.addWidget(self.done_sub_lbl)
 
         btn_row = QHBoxLayout()
@@ -724,6 +734,9 @@ class StudyArenaWidget(QWidget):
         self._locked_choice = False
 
         remain = len(self._choice_queue) + len(self._choice_retry)
+        total_grp = max(1, len(self._group_words))
+        done_grp = max(0, total_grp - len(self._choice_queue))
+        self.choice_prog.setValue(min(100, round(done_grp * 100 / total_grp)))
         prefix = "需学习" if self._mode == "new" else "需复习"
         self.choice_remain_lbl.setText(f"{prefix} {remain}")
         if self._last_done:
@@ -735,7 +748,7 @@ class StudyArenaWidget(QWidget):
         self.hero_word_lbl.setText(disp)
         ph = str(w.get("phonetic_us" if self._accent == "us" else "phonetic_uk", "") or w.get("phonetic_us", "")).strip("/")
         tag = "英" if self._accent == "uk" else "美"
-        self.hero_phonetic_btn.setText(f"[{tag} 🔊]  /{ph}/" if ph else f"[{tag} 🔊] 点击发音")
+        self.hero_phonetic_btn.setText(f"[{tag}]  /{ph}/" if ph else f"[{tag}] 点击发音")
 
         self._refresh_choice_hints()
         opts = w.get("options") or []

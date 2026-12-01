@@ -156,6 +156,28 @@ class TestStudySystem(unittest.TestCase):
         exported = export_sync_payload(self.db)
         self.assertGreaterEqual(len(exported["user_word_state"]), 1)
 
+    def test_rhythm_streak_and_book_reset(self) -> None:
+        self.db.create_book("b1", "核心词汇", category="built_in")
+        self.db.upsert_word_profile({"word": "measure", "display_word": "measure", "trans": [{"pos": "v.", "cn": "测量"}]})
+        self.db.add_word_to_book("b1", "measure", order_index=0)
+        self.db.set_setting("active_book_id", "b1")
+
+        # Mark learned and starred
+        self.db.toggle_star("measure")
+        self.db.record_word_result("measure", "pass_with_errors", mode="new")
+
+        dash = self.db.get_dashboard("b1")
+        self.assertEqual(dash["today"]["streak_days"], 1)
+        self.assertEqual(len(dash["today"]["recent_7"]), 7)
+        self.assertTrue(dash["today"]["recent_7"][-1]["active"])
+
+        # Reset book progress -> clears learning state & keeps star
+        self.db.reset_book_progress("b1")
+        detail = self.db.get_word_detail("measure")
+        self.assertEqual(detail["status"], "new")
+        self.assertFalse(detail["in_wrong_book"])
+        self.assertTrue(detail["starred"])
+
 
 if __name__ == "__main__":
     unittest.main()

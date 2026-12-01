@@ -32,7 +32,7 @@ def highlight_target_html(sentence: str, target_word: str) -> str:
     escaped = re.escape(stem)
     try:
         pattern = re.compile(rf"({escaped}[a-zA-Z]*)", re.IGNORECASE)
-        return pattern.sub(r'<b><span style="color:#2563EB;">\1</span></b>', safe)
+        return pattern.sub(r'<b><span style="color:#1D4ED8;">\1</span></b>', safe)
     except re.error:
         return safe
 
@@ -99,7 +99,7 @@ class WordDetailWidget(QWidget):
         scroll = QScrollArea()
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: #F5F7FA;")
+        scroll.setStyleSheet("background: #F4F2EC;")
 
         container = QWidget()
         container.setObjectName("MainBg")
@@ -192,10 +192,10 @@ class WordDetailWidget(QWidget):
         )
         cs_top.addWidget(self.sent_badge)
         cs_top.addStretch()
-        self.sent_audio_btn = QPushButton("🔊 朗读例句")
+        self.sent_audio_btn = QPushButton("朗读例句")
         self.sent_audio_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.sent_audio_btn.setStyleSheet(
-            "background:#EFF6FF; color:#2563EB; border:none; border-radius:6px; padding:4px 10px; font-size:12px; font-weight:600;"
+            "background:#EAEFF9; color:#1D4ED8; border:none; border-radius:6px; padding:4px 10px; font-size:12px; font-weight:600;"
         )
         self.sent_audio_btn.clicked.connect(self._play_first_sentence)
         cs_top.addWidget(self.sent_audio_btn)

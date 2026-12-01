@@ -506,6 +506,8 @@ class StudyDB:
         avail_new = active_book["new_count"] if active_book else 0
         need_new_today = max(0, min(avail_new, settings["daily_new_goal"] - today_new))
 
+        rhythm = self._compute_rhythm(days=7)
+
         return {
             "settings": settings,
             "active_book": active_book,
@@ -517,8 +519,57 @@ class StudyDB:
                 "spell_done": today_spell,
                 "need_new_today": need_new_today,
                 "need_review": active_book["due_count"] if active_book else 0,
+                "streak_days": rhythm["streak_days"],
+                "recent_7": rhythm["recent_7"],
             },
         }
+
+    def _compute_rhythm(self, days: int = 7) -> dict[str, Any]:
+        today_dt = datetime.now().date()
+        weekday_names = ["一", "二", "三", "四", "五", "六", "日"]
+        rows = self.conn.execute(
+            "SELECT day, new_count, review_count, spell_count FROM daily_logs ORDER BY day DESC LIMIT 120"
+        ).fetchall()
+        by_day = {
+            r["day"]: {
+                "new_count": int(r["new_count"]),
+                "review_count": int(r["review_count"]),
+                "spell_count": int(r["spell_count"]),
+            }
+            for r in rows
+        }
+
+        def _has_activity(day_iso: str) -> bool:
+            rec = by_day.get(day_iso)
+            return bool(rec and (rec["new_count"] + rec["review_count"] + rec["spell_count"]) > 0)
+
+        # Streak counts consecutive active days up to today (or yesterday if today hasn't started yet)
+        streak = 0
+        cursor = today_dt
+        if not _has_activity(cursor.strftime("%Y-%m-%d")):
+            cursor = today_dt - timedelta(days=1)
+        while _has_activity(cursor.strftime("%Y-%m-%d")):
+            streak += 1
+            cursor = cursor - timedelta(days=1)
+
+        recent_7: list[dict[str, Any]] = []
+        for offset in range(days - 1, -1, -1):
+            d = today_dt - timedelta(days=offset)
+            iso = d.strftime("%Y-%m-%d")
+            rec = by_day.get(iso, {"new_count": 0, "review_count": 0, "spell_count": 0})
+            total = rec["new_count"] + rec["review_count"] + rec["spell_count"]
+            recent_7.append(
+                {
+                    "day": iso,
+                    "weekday": weekday_names[d.weekday()],
+                    "new_count": rec["new_count"],
+                    "review_count": rec["review_count"],
+                    "spell_count": rec["spell_count"],
+                    "active": total > 0,
+                    "is_today": offset == 0,
+                }
+            )
+        return {"streak_days": streak, "recent_7": recent_7}
 
     def _get_distractor_pool(self, book_id: str) -> list[dict[str, Any]]:
         rows = self.conn.execute(
@@ -808,3 +859,26 @@ class StudyDB:
             )
         self.conn.commit()
         return bool(new_val)
+
+    def reset_book_progress(self, book_id: str) -> int:
+        """Reset learning status and review schedule for all words in a book (keeps starred marks)."""
+        now = utc_now_iso()
+        cur = self.conn.execute(
+            """
+            UPDATE user_word_state
+            SET status = 'new',
+                reps = 0,
+                lapses = 0,
+                ease_factor = 2.5,
+                interval_days = 0.0,
+                due_at = '',
+                last_reviewed_at = '',
+                wrong_count = 0,
+                in_wrong_book = 0,
+                updated_at = ?
+            WHERE word IN (SELECT word FROM book_words WHERE book_id = ?)
+            """,
+            (now, book_id),
+        )
+        self.conn.commit()
+        return cur.rowcount
