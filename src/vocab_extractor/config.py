@@ -75,3 +75,35 @@ def load_config(
         dict_db_path=db_path,
         online_fallback=online_fallback,
     )
+
+
+def save_env_settings(updates: dict[str, str]) -> Path:
+    """Persist key=value settings into PROJECT_ROOT/.env while preserving existing lines."""
+    env_path = PROJECT_ROOT / ".env"
+    example_path = PROJECT_ROOT / ".env.example"
+
+    if env_path.exists():
+        lines = env_path.read_text(encoding="utf-8").splitlines()
+    elif example_path.exists():
+        lines = example_path.read_text(encoding="utf-8").splitlines()
+    else:
+        lines = []
+
+    remaining = dict(updates)
+    new_lines: list[str] = []
+    for line in lines:
+        stripped = line.strip()
+        if stripped and not stripped.startswith("#") and "=" in stripped:
+            k = stripped.split("=", 1)[0].strip()
+            if k in remaining:
+                new_lines.append(f"{k}={remaining.pop(k)}")
+                continue
+        new_lines.append(line)
+
+    for k, v in remaining.items():
+        new_lines.append(f"{k}={v}")
+
+    env_path.write_text("\n".join(new_lines) + "\n", encoding="utf-8")
+    for k, v in updates.items():
+        os.environ[k] = v
+    return env_path

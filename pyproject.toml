@@ -5,6 +5,7 @@ description = "Extract color-marked vocabulary from photos/scans and generate a 
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = [
+    "customtkinter>=5.2.2",
     "openai>=1.50.0",
     "pillow>=10.4.0",
     "python-dotenv>=1.0.1",
@@ -13,6 +14,7 @@ dependencies = [
 
 [project.scripts]
 vocab-extract = "vocab_extractor.cli:main"
+vocab-gui = "vocab_extractor.gui:main"
 vocab-setup-dict = "vocab_extractor.ecdict_setup:main"
 
 [build-system]
