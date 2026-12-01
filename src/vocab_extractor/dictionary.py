@@ -34,7 +34,23 @@ class DictEntry:
     example: str = ""                # Optional example sentence
     match_type: str = "exact"        # exact | normalized | lemma | phrase_split | fuzzy | online | not_found
     source: str = "ecdict"           # ecdict | online | none
+    base_lemma: str = ""             # Base lemma if exact hit is an inflected form (exchange 0:<lemma>)
+    base_phonetic: str = ""          # Phonetic of base lemma
+    base_translation: str = ""       # Chinese translation of base lemma
     sub_entries: list["DictEntry"] = field(default_factory=list)
+
+
+def extract_base_lemma(exchange: str) -> str | None:
+    """Extract base lemma from ECDICT exchange string, e.g. '0:study/1:dp' -> 'study'."""
+    if not exchange:
+        return None
+    for item in exchange.split("/"):
+        if ":" not in item:
+            continue
+        code, val = item.split(":", 1)
+        if code.strip() == "0" and val.strip():
+            return val.strip()
+    return None
 
 
 def format_exchange(exchange: str) -> str:
@@ -114,20 +130,40 @@ class DictionaryService:
             self.conn.close()
             self.conn = None
 
-    def _row_to_entry(self, query: str, row: sqlite3.Row, match_type: str) -> DictEntry:
+    def _row_to_entry(self, query: str, row: sqlite3.Row, match_type: str, enrich_lemma: bool = True) -> DictEntry:
         translation = (row["translation"] or "").replace("\\n", "\n").strip()
         definition = (row["definition"] or "").replace("\\n", "\n").strip()
         phonetic = (row["phonetic"] or "").strip()
         exchange = (row["exchange"] or "").strip()
+        exchange_text = format_exchange(exchange)
+
+        base_lemma = ""
+        base_phonetic = ""
+        base_translation = ""
+
+        if enrich_lemma and match_type in ("exact", "normalized"):
+            lemma_word = extract_base_lemma(exchange)
+            if lemma_word and lemma_word.lower() != row["word"].lower():
+                lemma_row = self._query_lower_or_sw(lemma_word)
+                if lemma_row:
+                    base_lemma = lemma_row["word"]
+                    base_phonetic = (lemma_row["phonetic"] or "").strip()
+                    base_translation = (lemma_row["translation"] or "").replace("\\n", "\n").strip()
+                    if not exchange_text:
+                        exchange_text = format_exchange((lemma_row["exchange"] or "").strip())
+
         return DictEntry(
             query=query,
             matched_word=row["word"],
             phonetic=phonetic,
             translation=translation,
             definition=definition,
-            exchange_text=format_exchange(exchange),
+            exchange_text=exchange_text,
             match_type=match_type,
             source="ecdict",
+            base_lemma=base_lemma,
+            base_phonetic=base_phonetic,
+            base_translation=base_translation,
         )
 
     def _query_exact(self, word: str) -> sqlite3.Row | None:
@@ -177,16 +213,18 @@ class DictionaryService:
         w = word.lower().strip()
         if len(w) < 4 or " " in w:
             return None
-        # Narrow down candidate pool by first 2 letters and similar length for fast SQLite lookup
+        # Use B-tree index range scan on LOWER(word) instead of LIKE full-table scan
         prefix = w[:2]
+        upper = prefix[:-1] + chr(ord(prefix[-1]) + 1)
         min_len, max_len = max(2, len(w) - 2), len(w) + 2
         rows = self.conn.execute(
             """
             SELECT word FROM stardict
-            WHERE LOWER(word) LIKE ? AND LENGTH(word) BETWEEN ? AND ?
+            WHERE LOWER(word) >= ? AND LOWER(word) < ?
+              AND LENGTH(word) BETWEEN ? AND ?
             LIMIT 3000
             """,
-            (prefix + "%", min_len, max_len),
+            (prefix, upper, min_len, max_len),
         ).fetchall()
         pool = [r["word"] for r in rows]
         if not pool:

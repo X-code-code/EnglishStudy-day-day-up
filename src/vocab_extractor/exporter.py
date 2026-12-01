@@ -26,6 +26,26 @@ _MATCH_TYPE_DESC = {
 }
 
 
+def _is_stub_inflection_translation(translation: str, base_lemma: str) -> bool:
+    """Detect stub Chinese definitions like 'go的过去式' or 'take的过去分词'."""
+    t = translation.strip()
+    if not t or "\n" in t:
+        return False
+    return base_lemma.lower() in t.lower() and any(
+        kw in t for kw in ("的过去式", "的过去分词", "的现在分词", "的复数", "的第三人称单数", "的比较级", "的最高级")
+    )
+
+
+def _append_multiline(lines: list[str], label: str, text: str) -> None:
+    parts = [ln.strip() for ln in text.splitlines() if ln.strip()]
+    if not parts:
+        return
+    indent = " " * (len(label) + 2)
+    lines.append(f"   {label}: {parts[0]}")
+    for extra in parts[1:]:
+        lines.append(f"   {indent}{extra}")
+
+
 def format_wordbook_txt(
     records: list[VocabRecord],
     rejected_marks: list[ExtractedMark],
@@ -78,23 +98,27 @@ def format_wordbook_txt(
             if e.match_type in ("lemma", "fuzzy") and e.matched_word.lower() != c.cleaned.lower():
                 tag = "原形" if e.match_type == "lemma" else "疑似"
                 header += f"  ({tag}: {e.matched_word})"
+            elif e.base_lemma:
+                header += f"  (原形: {e.base_lemma})"
             if e.phonetic:
                 header += f"  /{e.phonetic}/"
             if c.uncertain:
                 header += "  [待确认]"
             lines.append(header)
 
-            # Translation (Chinese)
-            if e.translation:
-                trans_lines = [ln.strip() for ln in e.translation.splitlines() if ln.strip()]
-                lines.append(f"   释义: {trans_lines[0]}")
-                for extra in trans_lines[1:]:
-                    lines.append(f"         {extra}")
+            # Translation (Chinese) + base lemma enrichment when inflected
+            if e.base_lemma and e.base_translation:
+                if _is_stub_inflection_translation(e.translation, e.base_lemma):
+                    _append_multiline(lines, "释义", e.base_translation)
+                    lines.append(f"   说明: {e.translation}")
+                else:
+                    _append_multiline(lines, "原形释义", e.base_translation)
+                    if e.translation:
+                        _append_multiline(lines, "本词释义", e.translation)
+            elif e.translation:
+                _append_multiline(lines, "释义", e.translation)
             elif e.definition:
-                def_lines = [ln.strip() for ln in e.definition.splitlines() if ln.strip()]
-                lines.append(f"   英释: {def_lines[0]}")
-                for extra in def_lines[1:]:
-                    lines.append(f"         {extra}")
+                _append_multiline(lines, "英释", e.definition)
 
             # Optional inflections
             if e.exchange_text:

@@ -88,6 +88,7 @@ class VisionWordExtractor:
     def extract_from_image(self, image_path: str | Path) -> list[ExtractedMark]:
         path = Path(image_path)
         data_url, (w, h) = prepare_image_data_url(path, max_side=self.config.max_image_side)
+        print(f"  -> 图片预处理完成: {w}x{h}")
 
         response = self.client.chat.completions.create(
             model=self.config.model,

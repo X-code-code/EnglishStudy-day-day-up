@@ -6,6 +6,7 @@ from pathlib import Path
 from PIL import Image
 
 from vocab_extractor.cleaner import clean_and_deduplicate, clean_word_text
+from vocab_extractor.cli import resolve_output_path
 from vocab_extractor.dictionary import DictionaryService
 from vocab_extractor.ecdict_setup import init_db_from_csv_bytes
 from vocab_extractor.exporter import VocabRecord, format_wordbook_txt
@@ -15,6 +16,10 @@ from vocab_extractor.image_utils import prepare_image_data_url
 
 SAMPLE_CSV = """word,phonetic,definition,translation,pos,collins,oxford,tag,bnc,frq,exchange,detail,audio
 run,rʌn,move at a speed faster than a walk,v. 跑；运行\\nn. 奔跑,v:60/n:40,5,1,zk gk cet4,100,100,p:ran/d:run/i:running/3:runs,,
+go,ɡəʊ,move from one place to another,v. 去；走；进行,v:100,5,1,zk gk,10,10,p:went/d:gone/i:going/3:goes,,
+went,went,past tense of go,go的过去式,v:100,0,0,,20,20,0:go/1:p,,
+study,'stʌdi,devote time and attention to acquiring knowledge,v. 学习；研究\\nn. 书房；研究,v:60/n:40,5,1,zk gk,80,80,p:studied/d:studied/i:studying/3:studies,,
+studied,'stʌdid,done with deliberate care,"a. 有计划的, 慎重的",a:100,1,0,,5000,5000,0:study/1:dp,,
 ubiquitous,juːˈbɪkwɪtəs,present everywhere,adj. 普遍存在的；无处不在的,a:100,2,0,gre toefl,5000,5000,,,
 ambiguous,æmˈbɪɡjuəs,open to more than one interpretation,adj. 模棱两可的；含糊不清的,a:100,3,1,cet6 ielts,4000,4000,,,
 give,ɡɪv,freely transfer the possession of,v. 给；提供,v:100,5,1,zk gk,50,50,p:gave/d:given/i:giving/3:gives,,
@@ -83,6 +88,48 @@ class TestVocabExtractorCore(unittest.TestCase):
             # Not found
             e6 = svc.lookup("zzzznonexistent")
             self.assertEqual(e6.match_type, "not_found")
+
+            # Inflected exact hit enriches base lemma meaning (went -> go, studied -> study)
+            e7 = svc.lookup("went")
+            self.assertEqual(e7.base_lemma, "go")
+            self.assertIn("去", e7.base_translation)
+
+            e8 = svc.lookup("studied")
+            self.assertEqual(e8.base_lemma, "study")
+            self.assertIn("学习", e8.base_translation)
+        finally:
+            svc.close()
+
+    def test_resolve_output_path_no_overwrite(self) -> None:
+        img = Path(self.tmp.name) / "p1.jpg"
+        img.touch()
+        p1 = resolve_output_path(None, img)
+        self.assertEqual(p1.name, "生词本.txt")
+        p1.write_text("first", encoding="utf-8")
+
+        p2 = resolve_output_path(None, img)
+        self.assertEqual(p2.name, "生词本_2.txt")
+        p2.write_text("second", encoding="utf-8")
+
+        p3 = resolve_output_path(None, img)
+        self.assertEqual(p3.name, "生词本_3.txt")
+
+    def test_inflected_export_formatting(self) -> None:
+        svc = DictionaryService(self.db_path, online_fallback=False)
+        try:
+            marks = [
+                ExtractedMark(text="went", mark_type="underline", source_image="exam.jpg"),
+                ExtractedMark(text="studied", mark_type="circle", source_image="exam.jpg"),
+            ]
+            cands, rejected = clean_and_deduplicate(marks)
+            records = [VocabRecord(candidate=c, entry=svc.lookup(c.cleaned)) for c in cands]
+            txt = format_wordbook_txt(records, rejected, ["exam.jpg"], "bailian / qwen-vl-plus")
+            self.assertIn("1. went  (原形: go)", txt)
+            self.assertIn("释义: v. 去；走；进行", txt)
+            self.assertIn("说明: go的过去式", txt)
+            self.assertIn("2. studied  (原形: study)", txt)
+            self.assertIn("原形释义: v. 学习；研究", txt)
+            self.assertIn("本词释义: a. 有计划的", txt)
         finally:
             svc.close()
 

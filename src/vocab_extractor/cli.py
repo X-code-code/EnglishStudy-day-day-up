@@ -53,6 +53,22 @@ def build_parser() -> argparse.ArgumentParser:
     return parser
 
 
+def resolve_output_path(output_arg: str | None, first_image: Path) -> Path:
+    """Return explicit output path or a non-overwriting default 生词本[_N].txt."""
+    if output_arg:
+        return Path(output_arg)
+    base_dir = first_image.parent
+    candidate = base_dir / "生词本.txt"
+    if not candidate.exists():
+        return candidate
+    idx = 2
+    while True:
+        candidate = base_dir / f"生词本_{idx}.txt"
+        if not candidate.exists():
+            return candidate
+        idx += 1
+
+
 def main(argv: list[str] | None = None) -> int:
     parser = build_parser()
     args = parser.parse_args(argv)
@@ -95,14 +111,20 @@ def main(argv: list[str] | None = None) -> int:
         return 1
 
     all_marks: list[ExtractedMark] = []
+    succeeded_images = 0
     for idx, img in enumerate(images, start=1):
         print(f"[{idx}/{len(images)}] 正在识别彩色标记: {img.name} ...")
         try:
             marks = extractor.extract_from_image(img)
+            succeeded_images += 1
             print(f"  -> 提取到 {len(marks)} 个彩色标记候选")
             all_marks.extend(marks)
         except Exception as exc:
             print(f"  -> [失败] 处理 {img.name} 出错: {exc}", file=sys.stderr)
+
+    if succeeded_images == 0:
+        print("[错误] 所有图片识别均失败，未生成生词本。请检查 API Key、网络或模型配置。", file=sys.stderr)
+        return 1
 
     candidates, rejected = clean_and_deduplicate(all_marks, deduplicate=not args.no_dedup)
     print(f"清洗后有效生词: {len(candidates)} 个（过滤噪声: {len(rejected)} 条）")
@@ -119,10 +141,7 @@ def main(argv: list[str] | None = None) -> int:
     finally:
         dict_service.close()
 
-    if args.output:
-        out_path = Path(args.output)
-    else:
-        out_path = images[0].parent / "生词本.txt"
+    out_path = resolve_output_path(args.output, images[0])
 
     content = format_wordbook_txt(
         records=records,

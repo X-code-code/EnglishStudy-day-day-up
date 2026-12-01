@@ -3,8 +3,11 @@ from __future__ import annotations
 import argparse
 import csv
 import io
+import os
 import re
+import shutil
 import sqlite3
+import tempfile
 import zipfile
 from pathlib import Path
 import requests
@@ -28,26 +31,30 @@ def strip_word(word: str) -> str:
     return re.sub(r"[^a-z0-9]", "", word.lower())
 
 
-def _download_bytes(urls: list[str], label: str) -> bytes:
+def _download_to_file(urls: list[str], dest_path: Path, label: str) -> Path:
     last_err: Exception | None = None
     for url in urls:
         try:
             print(f"正在下载 {label}: {url}")
-            resp = requests.get(url, timeout=60, stream=True)
-            resp.raise_for_status()
-            chunks: list[bytes] = []
-            total = int(resp.headers.get("Content-Length", "0") or 0)
-            downloaded = 0
-            for chunk in resp.iter_content(chunk_size=1024 * 128):
-                if chunk:
-                    chunks.append(chunk)
-                    downloaded += len(chunk)
-                    if total > 0:
-                        pct = downloaded * 100 / total
-                        print(f"\r  进度: {downloaded / 1024 / 1024:.1f} MB / {total / 1024 / 1024:.1f} MB ({pct:.0f}%)", end="", flush=True)
+            with requests.get(url, timeout=60, stream=True) as resp:
+                resp.raise_for_status()
+                total = int(resp.headers.get("Content-Length", "0") or 0)
+                downloaded = 0
+                with open(dest_path, "wb") as f:
+                    for chunk in resp.iter_content(chunk_size=1024 * 128):
+                        if chunk:
+                            f.write(chunk)
+                            downloaded += len(chunk)
+                            if total > 0:
+                                pct = downloaded * 100 / total
+                                print(
+                                    f"\r  进度: {downloaded / 1024 / 1024:.1f} MB / {total / 1024 / 1024:.1f} MB ({pct:.0f}%)",
+                                    end="",
+                                    flush=True,
+                                )
             if total > 0:
                 print()
-            return b"".join(chunks)
+            return dest_path
         except Exception as exc:
             print(f"\n  下载失败 ({exc})，尝试备用源...")
             last_err = exc
@@ -87,10 +94,8 @@ def build_lemma_index(conn: sqlite3.Connection) -> int:
             target = target.strip()
             if not target:
                 continue
-            # '0' means lemma of this word (e.g. word='ran', exchange='0:run/1:p')
             if code == "0":
                 rows_to_insert.append((base_lower, target))
-            # p(past), d(past participle), i(ing), 3(3rd singular), r(comp), t(super), s(plural)
             elif code in ("p", "d", "i", "3", "r", "t", "s"):
                 rows_to_insert.append((target.lower(), base))
 
@@ -110,67 +115,82 @@ def build_lemma_index(conn: sqlite3.Connection) -> int:
 
 def init_db_from_csv_bytes(csv_bytes: bytes, db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    if db_path.exists():
-        db_path.unlink()
+    tmp_db = db_path.with_suffix(".db.tmp")
+    if tmp_db.exists():
+        tmp_db.unlink()
 
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    cur.execute(
-        """
-        CREATE TABLE stardict (
-            id INTEGER PRIMARY KEY AUTOINCREMENT,
-            word TEXT NOT NULL COLLATE NOCASE UNIQUE,
-            sw TEXT NOT NULL COLLATE NOCASE,
-            phonetic TEXT,
-            definition TEXT,
-            translation TEXT,
-            pos TEXT,
-            collins INTEGER DEFAULT 0,
-            oxford INTEGER DEFAULT 0,
-            tag TEXT,
-            bnc INTEGER DEFAULT 0,
-            frq INTEGER DEFAULT 0,
-            exchange TEXT,
-            detail TEXT,
-            audio TEXT
-        )
-        """
-    )
-
-    text_stream = io.StringIO(csv_bytes.decode("utf-8-sig", errors="replace"))
-    reader = csv.DictReader(text_stream)
-    batch: list[tuple] = []
-    count = 0
-
-    def _to_int(val: str | None) -> int:
-        try:
-            return int(val or 0)
-        except ValueError:
-            return 0
-
-    for row in reader:
-        word = (row.get("word") or "").strip()
-        if not word:
-            continue
-        batch.append(
-            (
-                word,
-                strip_word(word),
-                (row.get("phonetic") or "").strip(),
-                (row.get("definition") or "").strip(),
-                (row.get("translation") or "").strip(),
-                (row.get("pos") or "").strip(),
-                _to_int(row.get("collins")),
-                _to_int(row.get("oxford")),
-                (row.get("tag") or "").strip(),
-                _to_int(row.get("bnc")),
-                _to_int(row.get("frq")),
-                (row.get("exchange") or "").strip(),
-                (row.get("detail") or "").strip(),
-                (row.get("audio") or "").strip(),
+    conn: sqlite3.Connection | None = None
+    try:
+        conn = sqlite3.connect(tmp_db)
+        cur = conn.cursor()
+        cur.execute(
+            """
+            CREATE TABLE stardict (
+                id INTEGER PRIMARY KEY AUTOINCREMENT,
+                word TEXT NOT NULL COLLATE NOCASE UNIQUE,
+                sw TEXT NOT NULL COLLATE NOCASE,
+                phonetic TEXT,
+                definition TEXT,
+                translation TEXT,
+                pos TEXT,
+                collins INTEGER DEFAULT 0,
+                oxford INTEGER DEFAULT 0,
+                tag TEXT,
+                bnc INTEGER DEFAULT 0,
+                frq INTEGER DEFAULT 0,
+                exchange TEXT,
+                detail TEXT,
+                audio TEXT
             )
+            """
         )
-        if len(batch) >= 20_000:
+
+        text_stream = io.StringIO(csv_bytes.decode("utf-8-sig", errors="replace"))
+        reader = csv.DictReader(text_stream)
+        batch: list[tuple] = []
+        count = 0
+
+        def _to_int(val: str | None) -> int:
+            try:
+                return int(val or 0)
+            except ValueError:
+                return 0
+
+        for row in reader:
+            word = (row.get("word") or "").strip()
+            if not word:
+                continue
+            batch.append(
+                (
+                    word,
+                    strip_word(word),
+                    (row.get("phonetic") or "").strip(),
+                    (row.get("definition") or "").strip(),
+                    (row.get("translation") or "").strip(),
+                    (row.get("pos") or "").strip(),
+                    _to_int(row.get("collins")),
+                    _to_int(row.get("oxford")),
+                    (row.get("tag") or "").strip(),
+                    _to_int(row.get("bnc")),
+                    _to_int(row.get("frq")),
+                    (row.get("exchange") or "").strip(),
+                    (row.get("detail") or "").strip(),
+                    (row.get("audio") or "").strip(),
+                )
+            )
+            if len(batch) >= 20_000:
+                cur.executemany(
+                    """
+                    INSERT OR IGNORE INTO stardict
+                    (word, sw, phonetic, definition, translation, pos, collins, oxford, tag, bnc, frq, exchange, detail, audio)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                    """,
+                    batch,
+                )
+                count += len(batch)
+                batch.clear()
+
+        if batch:
             cur.executemany(
                 """
                 INSERT OR IGNORE INTO stardict
@@ -180,55 +200,78 @@ def init_db_from_csv_bytes(csv_bytes: bytes, db_path: Path) -> None:
                 batch,
             )
             count += len(batch)
-            batch.clear()
 
-    if batch:
-        cur.executemany(
-            """
-            INSERT OR IGNORE INTO stardict
-            (word, sw, phonetic, definition, translation, pos, collins, oxford, tag, bnc, frq, exchange, detail, audio)
-            VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-            """,
-            batch,
-        )
-        count += len(batch)
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_word_lower ON stardict(LOWER(word))")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_sw ON stardict(sw)")
+        conn.commit()
+        print(f"已导入词条: {count} 条，正在构建词形变化反查表...")
+        lemma_cnt = build_lemma_index(conn)
+        conn.close()
+        conn = None
 
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_word_lower ON stardict(LOWER(word))")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_sw ON stardict(sw)")
-    conn.commit()
-    print(f"已导入词条: {count} 条，正在构建词形变化反查表...")
-    lemma_cnt = build_lemma_index(conn)
-    conn.close()
-    print(f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}")
+        os.replace(tmp_db, db_path)
+        print(f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}")
+    except Exception:
+        if conn is not None:
+            conn.close()
+        if tmp_db.exists():
+            tmp_db.unlink()
+        raise
 
 
-def init_db_from_full_zip(zip_bytes: bytes, db_path: Path) -> None:
+def init_db_from_full_zip_file(zip_path: Path, db_path: Path) -> None:
     db_path.parent.mkdir(parents=True, exist_ok=True)
-    with zipfile.ZipFile(io.BytesIO(zip_bytes)) as zf:
-        db_members = [name for name in zf.namelist() if name.lower().endswith(".db")]
-        if not db_members:
-            raise RuntimeError("压缩包中未找到 .db 文件")
-        with zf.open(db_members[0]) as src, open(db_path, "wb") as dst:
-            dst.write(src.read())
+    tmp_db = db_path.with_suffix(".db.tmp")
+    if tmp_db.exists():
+        tmp_db.unlink()
 
-    conn = sqlite3.connect(db_path)
-    cur = conn.cursor()
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_word_lower ON stardict(LOWER(word))")
-    cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_sw ON stardict(sw)")
-    conn.commit()
-    print("完整版 ECDICT SQLite 解压完成，正在构建词形变化反查表...")
-    lemma_cnt = build_lemma_index(conn)
-    conn.close()
-    print(f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}")
+    conn: sqlite3.Connection | None = None
+    try:
+        with zipfile.ZipFile(zip_path) as zf:
+            db_members = [name for name in zf.namelist() if name.lower().endswith(".db")]
+            if not db_members:
+                raise RuntimeError("压缩包中未找到 .db 文件")
+            with zf.open(db_members[0]) as src, open(tmp_db, "wb") as dst:
+                shutil.copyfileobj(src, dst, length=1024 * 1024)
+
+        conn = sqlite3.connect(tmp_db)
+        cur = conn.cursor()
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_word_lower ON stardict(LOWER(word))")
+        cur.execute("CREATE INDEX IF NOT EXISTS idx_stardict_sw ON stardict(sw)")
+        conn.commit()
+        print("完整版 ECDICT SQLite 解压完成，正在构建词形变化反查表...")
+        lemma_cnt = build_lemma_index(conn)
+        conn.close()
+        conn = None
+
+        os.replace(tmp_db, db_path)
+        print(f"词形反查表构建完成（{lemma_cnt} 条映射），词库已保存到: {db_path}")
+    except Exception:
+        if conn is not None:
+            conn.close()
+        if tmp_db.exists():
+            tmp_db.unlink()
+        raise
 
 
 def setup_ecdict(db_path: Path, full: bool = True) -> None:
-    if full:
-        raw = _download_bytes(FULL_SQLITE_ZIP_URLS, "ECDICT 完整版 (77万词条)")
-        init_db_from_full_zip(raw, db_path)
-    else:
-        raw = _download_bytes(MINI_CSV_URLS, "ECDICT 精简示例版")
-        init_db_from_csv_bytes(raw, db_path)
+    db_path.parent.mkdir(parents=True, exist_ok=True)
+    with tempfile.TemporaryDirectory(dir=db_path.parent) as tmp_dir:
+        tmp_dir_path = Path(tmp_dir)
+        if full:
+            zip_file = _download_to_file(
+                FULL_SQLITE_ZIP_URLS,
+                tmp_dir_path / "ecdict.zip",
+                "ECDICT 完整版 (77万词条)",
+            )
+            init_db_from_full_zip_file(zip_file, db_path)
+        else:
+            csv_file = _download_to_file(
+                MINI_CSV_URLS,
+                tmp_dir_path / "ecdict.mini.csv",
+                "ECDICT 精简示例版",
+            )
+            init_db_from_csv_bytes(csv_file.read_bytes(), db_path)
 
 
 def main() -> None:
