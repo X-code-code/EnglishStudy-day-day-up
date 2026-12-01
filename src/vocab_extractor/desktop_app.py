@@ -77,6 +77,17 @@ QPushButton:disabled {
 """
 
 
+_PILL_ACTIVE_QSS = (
+    "QPushButton { background-color:#1C1917; color:#FFFFFF; border:none; border-radius:14px; "
+    "padding:6px 12px; font-size:12px; font-weight:700; }"
+)
+_PILL_IDLE_QSS = (
+    "QPushButton { background-color:#ECE9E0; color:#57534E; border:none; border-radius:14px; "
+    "padding:6px 12px; font-size:12px; font-weight:600; }"
+    "QPushButton:hover { background-color:#E2DEC9; color:#1C1917; }"
+)
+
+
 class RhythmStripWidget(QWidget):
     """7-day tactile learning rhythm dots driven by real daily_logs rows."""
 
@@ -135,9 +146,9 @@ class VocabStudyMainWindow(QMainWindow):
         icon = _load_app_icon()
         if not icon.isNull():
             self.setWindowIcon(icon)
-        self.resize(980, 720)
-        # Allow free resizing cleanly across compact panes or full-screen monitors
-        self.setMinimumSize(420, 560)
+        self.resize(490, 660)
+        # Allow free resizing cleanly across compact desk windows or full-screen monitors
+        self.setMinimumSize(430, 560)
 
         cfg = load_config()
         if not cfg.dict_db_path.exists():
@@ -243,9 +254,9 @@ class VocabStudyMainWindow(QMainWindow):
 
     def _build_home_page(self) -> QWidget:
         scroll = QScrollArea()
+        scroll.setObjectName("MainBgScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: #F4F2EC;")
 
         wrap = QWidget()
         wrap.setObjectName("MainBg")
@@ -431,19 +442,24 @@ class VocabStudyMainWindow(QMainWindow):
 
     def _build_settings_page(self) -> QWidget:
         scroll = QScrollArea()
+        scroll.setObjectName("MainBgScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: #F4F2EC;")
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
         page = QWidget()
         page.setObjectName("MainBg")
         outer = QVBoxLayout(page)
-        outer.setAlignment(Qt.AlignmentFlag.AlignTop | Qt.AlignmentFlag.AlignHCenter)
-        outer.setContentsMargins(20, 24, 20, 24)
+        outer.setContentsMargins(18, 20, 18, 24)
+        outer.setSpacing(14)
+
+        row_wrap = QHBoxLayout()
+        row_wrap.addStretch(1)
 
         inner = QWidget()
-        inner.setMaximumWidth(640)
+        inner.setMaximumWidth(580)
         lay = QVBoxLayout(inner)
+        lay.setContentsMargins(0, 0, 0, 0)
         lay.setSpacing(14)
 
         title = QLabel("设置")
@@ -453,35 +469,44 @@ class VocabStudyMainWindow(QMainWindow):
         card = QFrame()
         card.setObjectName("Card")
         c_lay = QVBoxLayout(card)
-        c_lay.setContentsMargins(22, 20, 22, 20)
+        c_lay.setContentsMargins(18, 18, 18, 18)
         c_lay.setSpacing(18)
 
         # Accent toggle
         acc_row = QHBoxLayout()
+        acc_row.setSpacing(10)
         acc_info = QVBoxLayout()
+        acc_info.setSpacing(2)
         t1 = QLabel("发音口音")
         t1.setStyleSheet("font-size:14px; font-weight:700; border:none;")
-        s1 = QLabel("优先使用缓存真人发音 MP3，无网自动切换系统语音")
+        s1 = QLabel("优先播真人缓存，无网用系统语音")
+        s1.setWordWrap(True)
         s1.setStyleSheet("font-size:12px; color:#78716C; border:none;")
         acc_info.addWidget(t1)
         acc_info.addWidget(s1)
         acc_row.addLayout(acc_info, 1)
 
-        self.btn_us = QPushButton("美音 US")
-        self.btn_uk = QPushButton("英音 UK")
+        pills = QHBoxLayout()
+        pills.setSpacing(6)
+        self.btn_us = QPushButton("美音")
+        self.btn_uk = QPushButton("英音")
         for b, acc in [(self.btn_us, "us"), (self.btn_uk, "uk")]:
-            b.setObjectName("TabPill")
+            b.setFixedWidth(64)
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda checked=False, a=acc: self._set_accent(a))
-            acc_row.addWidget(b)
+            pills.addWidget(b)
+        acc_row.addLayout(pills)
         c_lay.addLayout(acc_row)
 
         # Daily new goal (free spinbox)
         goal_row = QHBoxLayout()
+        goal_row.setSpacing(10)
         goal_info = QVBoxLayout()
+        goal_info.setSpacing(2)
         t2 = QLabel("每日新词目标")
         t2.setStyleSheet("font-size:14px; font-weight:700; border:none;")
-        s2 = QLabel("可自由设定每天背多少词（1 ~ 500）")
+        s2 = QLabel("每日计划词数（1 ~ 500）")
+        s2.setWordWrap(True)
         s2.setStyleSheet("font-size:12px; color:#78716C; border:none;")
         goal_info.addWidget(t2)
         goal_info.addWidget(s2)
@@ -490,17 +515,20 @@ class VocabStudyMainWindow(QMainWindow):
         self.set_goal_spin = QSpinBox()
         self.set_goal_spin.setRange(1, 500)
         self.set_goal_spin.setSuffix(" 词")
-        self.set_goal_spin.setMinimumWidth(100)
+        self.set_goal_spin.setFixedWidth(104)
         self.set_goal_spin.valueChanged.connect(self._on_settings_goal_changed)
         goal_row.addWidget(self.set_goal_spin)
         c_lay.addLayout(goal_row)
 
         # Group size (free spinbox)
         grp_row = QHBoxLayout()
+        grp_row.setSpacing(10)
         grp_info = QVBoxLayout()
+        grp_info.setSpacing(2)
         t3 = QLabel("每组单词数")
         t3.setStyleSheet("font-size:14px; font-weight:700; border:none;")
-        s3 = QLabel("每一轮学习 / 复习的词数（1 ~ 100）")
+        s3 = QLabel("每轮学习 / 复习词数（1 ~ 100）")
+        s3.setWordWrap(True)
         s3.setStyleSheet("font-size:12px; color:#78716C; border:none;")
         grp_info.addWidget(t3)
         grp_info.addWidget(s3)
@@ -509,13 +537,16 @@ class VocabStudyMainWindow(QMainWindow):
         self.set_group_spin = QSpinBox()
         self.set_group_spin.setRange(1, 100)
         self.set_group_spin.setSuffix(" 词")
-        self.set_group_spin.setMinimumWidth(100)
+        self.set_group_spin.setFixedWidth(104)
         self.set_group_spin.valueChanged.connect(self._on_settings_group_changed)
         grp_row.addWidget(self.set_group_spin)
         c_lay.addLayout(grp_row)
 
         lay.addWidget(card)
-        outer.addWidget(inner)
+        row_wrap.addWidget(inner, 99)
+        row_wrap.addStretch(1)
+        outer.addLayout(row_wrap)
+        outer.addStretch(1)
         scroll.setWidget(page)
         return scroll
 
@@ -609,9 +640,7 @@ class VocabStudyMainWindow(QMainWindow):
 
         acc = s.get("accent", "us")
         for b, val in [(self.btn_us, "us"), (self.btn_uk, "uk")]:
-            b.setProperty("active", "true" if acc == val else "false")
-            b.style().unpolish(b)
-            b.style().polish(b)
+            b.setStyleSheet(_PILL_ACTIVE_QSS if acc == val else _PILL_IDLE_QSS)
 
     @staticmethod
     def _set_rail_color(bar: QProgressBar, color: str) -> None:
@@ -672,6 +701,7 @@ class VocabStudyMainWindow(QMainWindow):
             self.brand_title.setVisible(self.width() >= 640)
 
     def closeEvent(self, event) -> None:
+        self.extract_page.cleanup()
         self.sync_server.stop()
         self.audio.shutdown()
         self.study_db.close()

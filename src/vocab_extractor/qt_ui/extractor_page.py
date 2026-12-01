@@ -7,6 +7,7 @@ from typing import Any
 from PySide6.QtCore import QObject, Qt, QThread, QTimer, Signal, Slot
 from PySide6.QtGui import QPixmap
 from PySide6.QtWidgets import (
+    QBoxLayout,
     QCheckBox,
     QComboBox,
     QFileDialog,
@@ -19,7 +20,7 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QProgressBar,
     QPushButton,
-    QSplitter,
+    QScrollArea,
     QVBoxLayout,
     QWidget,
 )
@@ -146,38 +147,50 @@ class ExtractorPageWidget(QWidget):
         self._detect_models(silent=True)
 
     def _build_ui(self) -> None:
-        root = QVBoxLayout(self)
-        root.setContentsMargins(20, 16, 20, 16)
-        root.setSpacing(12)
+        outer_root = QVBoxLayout(self)
+        outer_root.setContentsMargins(0, 0, 0, 0)
 
-        hdr = QHBoxLayout()
-        title = QLabel("试卷彩笔生词提取工作台")
-        title.setStyleSheet("font-size:18px; font-weight:700;")
-        hdr.addWidget(title)
-        sub = QLabel("提取后可直接融入「我的试卷生词本」（带原题句子进记忆曲线），也支持导出 .txt")
-        sub.setStyleSheet("color:#64748B; font-size:12px; padding-left:10px;")
-        hdr.addWidget(sub)
-        hdr.addStretch()
-        root.addLayout(hdr)
+        scroll = QScrollArea()
+        scroll.setObjectName("MainBgScroll")
+        scroll.setWidgetResizable(True)
+        scroll.setFrameShape(QFrame.Shape.NoFrame)
+        scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
 
-        splitter = QSplitter(Qt.Orientation.Horizontal)
-        splitter.setHandleWidth(12)
+        wrap = QWidget()
+        wrap.setObjectName("MainBg")
+        root = QVBoxLayout(wrap)
+        root.setContentsMargins(18, 14, 18, 18)
+        root.setSpacing(10)
 
-        # ---- Left Column: Photos & Model Config ----
+        # Header
+        title = QLabel("试卷彩笔生词提取")
+        title.setStyleSheet("font-size:18px; font-weight:700; color:#1C1917;")
+        root.addWidget(title)
+
+        sub = QLabel("拍照提取带原句进入记忆曲线，或导出 .txt 生词本")
+        sub.setWordWrap(True)
+        sub.setStyleSheet("color:#78716C; font-size:12px;")
+        root.addWidget(sub)
+
+        # Adaptive container: stacks vertically on compact windows (< 780px), side-by-side when wide
+        self.cards_flow = QBoxLayout(QBoxLayout.Direction.TopToBottom)
+        self.cards_flow.setSpacing(14)
+
+        # ---- Card 1: Photos & Model Config ----
         left_card = QFrame()
         left_card.setObjectName("Card")
-        left_card.setMinimumWidth(360)
         left_lay = QVBoxLayout(left_card)
-        left_lay.setContentsMargins(16, 14, 16, 14)
-        left_lay.setSpacing(10)
+        left_lay.setContentsMargins(16, 12, 16, 12)
+        left_lay.setSpacing(8)
 
         img_btn_row = QHBoxLayout()
+        img_btn_row.setSpacing(8)
         add_img_b = QPushButton("+ 添加照片")
-        add_img_b.setObjectName("PrimaryBtn")
+        add_img_b.setObjectName("CompactPrimaryBtn")
         add_img_b.setCursor(Qt.CursorShape.PointingHandCursor)
         add_img_b.clicked.connect(self._add_images)
         add_dir_b = QPushButton("+ 文件夹")
-        add_dir_b.setObjectName("OutlineBtn")
+        add_dir_b.setObjectName("CompactOutlineBtn")
         add_dir_b.setCursor(Qt.CursorShape.PointingHandCursor)
         add_dir_b.clicked.connect(self._add_folder)
         clr_b = QPushButton("清空")
@@ -185,24 +198,29 @@ class ExtractorPageWidget(QWidget):
         clr_b.clicked.connect(self._clear_images)
         img_btn_row.addWidget(add_img_b)
         img_btn_row.addWidget(add_dir_b)
+        img_btn_row.addStretch()
         img_btn_row.addWidget(clr_b)
         left_lay.addLayout(img_btn_row)
 
         self.img_list = QListWidget()
-        self.img_list.setMaximumHeight(110)
+        self.img_list.setFixedHeight(64)
         self.img_list.currentRowChanged.connect(self._on_select_img)
         left_lay.addWidget(self.img_list)
 
         self.preview_lbl = QLabel("点击上方照片可预览")
         self.preview_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        self.preview_lbl.setMinimumHeight(130)
-        self.preview_lbl.setMaximumHeight(150)
-        self.preview_lbl.setStyleSheet("background:#F8FAFC; border:1px solid #E2E8F0; border-radius:10px; color:#64748B;")
+        self.preview_lbl.setFixedHeight(96)
+        self.preview_lbl.setStyleSheet(
+            "background:#F9F8F4; border:1px solid #E8E4DA; border-radius:10px; color:#78716C; font-size:12px;"
+        )
         left_lay.addWidget(self.preview_lbl)
 
         # Provider & API Key
         prov_row = QHBoxLayout()
-        prov_row.addWidget(QLabel("识别引擎:"))
+        prov_row.setSpacing(8)
+        prov_lbl = QLabel("识别引擎")
+        prov_lbl.setStyleSheet("color:#57534E; border:none;")
+        prov_row.addWidget(prov_lbl)
         self.provider_combo = QComboBox()
         self.provider_combo.addItems(["阿里云百炼", "本地 Ollama (4060)"])
         self.provider_combo.setCurrentIndex(1 if self.cfg.provider == "ollama" else 0)
@@ -213,9 +231,10 @@ class ExtractorPageWidget(QWidget):
         self.key_widget = QWidget()
         kw_lay = QHBoxLayout(self.key_widget)
         kw_lay.setContentsMargins(0, 0, 0, 0)
+        kw_lay.setSpacing(8)
         self.key_input = QLineEdit()
         self.key_input.setEchoMode(QLineEdit.EchoMode.Password)
-        self.key_input.setPlaceholderText("填写阿里云百炼 API Key（自动检测可用模型）")
+        self.key_input.setPlaceholderText("输入阿里云百炼 API Key")
         saved_k = os.getenv("DASHSCOPE_API_KEY", "").strip()
         if saved_k and saved_k != PLACEHOLDER_API_KEY:
             self.key_input.setText(saved_k)
@@ -223,31 +242,32 @@ class ExtractorPageWidget(QWidget):
         self.key_input.returnPressed.connect(lambda: self._detect_models(silent=True, force=True))
         kw_lay.addWidget(self.key_input, 1)
         save_key_b = QPushButton("保存")
-        save_key_b.setObjectName("OutlineBtn")
+        save_key_b.setObjectName("CompactOutlineBtn")
         save_key_b.clicked.connect(self._save_env)
         kw_lay.addWidget(save_key_b)
         left_lay.addWidget(self.key_widget)
 
         m_row = QHBoxLayout()
+        m_row.setSpacing(8)
         self.model_combo = QComboBox()
         self.model_combo.setEditable(True)
         self.model_combo.addItems(BAILIAN_MODELS)
         self.model_combo.setCurrentText(self.cfg.model)
         m_row.addWidget(self.model_combo, 1)
         self.detect_btn = QPushButton("检测")
-        self.detect_btn.setObjectName("OutlineBtn")
+        self.detect_btn.setObjectName("CompactOutlineBtn")
         self.detect_btn.clicked.connect(lambda: self._detect_models(silent=False, force=True))
         m_row.addWidget(self.detect_btn)
         left_lay.addLayout(m_row)
 
-        self.model_status_lbl = QLabel("填入 API Key 后将自动检测可用视觉模型")
-        self.model_status_lbl.setStyleSheet("font-size:11px; color:#64748B;")
+        self.model_status_lbl = QLabel("填入 API Key 后自动检测可用视觉模型")
+        self.model_status_lbl.setStyleSheet("font-size:11px; color:#78716C; border:none;")
         self.model_status_lbl.setWordWrap(True)
         left_lay.addWidget(self.model_status_lbl)
 
-        self.dedup_chk = QCheckBox("生词去重（按首次出现顺序保留）")
+        self.dedup_chk = QCheckBox("生词去重（按首次出现保留）")
         self.dedup_chk.setChecked(True)
-        self.offline_chk = QCheckBox("查词仅用本地 ECDICT（不联网兜底）")
+        self.offline_chk = QCheckBox("仅用本地 ECDICT（不联网兜底）")
         self.offline_chk.setChecked(not self.cfg.online_fallback)
         left_lay.addWidget(self.dedup_chk)
         left_lay.addWidget(self.offline_chk)
@@ -264,10 +284,12 @@ class ExtractorPageWidget(QWidget):
         left_lay.addWidget(self.prog_bar)
 
         self.status_lbl = QLabel("就绪")
-        self.status_lbl.setStyleSheet("font-size:12px; color:#64748B;")
+        self.status_lbl.setWordWrap(True)
+        self.status_lbl.setStyleSheet("font-size:12px; color:#78716C; border:none;")
         left_lay.addWidget(self.status_lbl)
+        left_lay.addStretch(1)
 
-        # ---- Right Column: Extracted Words Preview + Import into Study ----
+        # ---- Card 2: Extracted Words Preview + Import into Study ----
         right_card = QFrame()
         right_card.setObjectName("Card")
         r_lay = QVBoxLayout(right_card)
@@ -275,29 +297,37 @@ class ExtractorPageWidget(QWidget):
         r_lay.setSpacing(10)
 
         r_top = QHBoxLayout()
-        r_title = QLabel("识别结果（勾选要加入生词本的词条）")
-        r_title.setStyleSheet("font-size:14px; font-weight:700;")
+        r_title = QLabel("识别结果（勾选导入）")
+        r_title.setStyleSheet("font-size:14px; font-weight:700; color:#1C1917; border:none;")
         r_top.addWidget(r_title)
         r_top.addStretch()
         self.res_count_lbl = QLabel("0 词")
-        self.res_count_lbl.setStyleSheet("color:#64748B;")
+        self.res_count_lbl.setStyleSheet("color:#78716C; font-size:12px; border:none;")
         r_top.addWidget(self.res_count_lbl)
         r_lay.addLayout(r_top)
 
         self.res_list = QListWidget()
+        self.res_list.setMinimumHeight(130)
+        self.res_list.setSizePolicy(self.res_list.sizePolicy().horizontalPolicy(), self.res_list.sizePolicy().verticalPolicy())
         r_lay.addWidget(self.res_list, 1)
 
-        act_row = QHBoxLayout()
+        book_row = QHBoxLayout()
+        book_row.setSpacing(8)
+        imp_lbl = QLabel("导入词书")
+        imp_lbl.setStyleSheet("color:#57534E; border:none;")
+        book_row.addWidget(imp_lbl)
         self.target_book_combo = QComboBox()
-        act_row.addWidget(QLabel("导入到:"))
-        act_row.addWidget(self.target_book_combo, 1)
+        book_row.addWidget(self.target_book_combo, 1)
+        r_lay.addLayout(book_row)
 
+        act_row = QHBoxLayout()
+        act_row.setSpacing(8)
         self.import_study_btn = QPushButton("加入学习计划 (带原句)")
         self.import_study_btn.setObjectName("PrimaryBtn")
         self.import_study_btn.setEnabled(False)
         self.import_study_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.import_study_btn.clicked.connect(self._import_to_study)
-        act_row.addWidget(self.import_study_btn)
+        act_row.addWidget(self.import_study_btn, 1)
 
         self.export_txt_btn = QPushButton("导出 .txt")
         self.export_txt_btn.setObjectName("OutlineBtn")
@@ -307,13 +337,46 @@ class ExtractorPageWidget(QWidget):
         act_row.addWidget(self.export_txt_btn)
         r_lay.addLayout(act_row)
 
-        splitter.addWidget(left_card)
-        splitter.addWidget(right_card)
-        splitter.setStretchFactor(0, 2)
-        splitter.setStretchFactor(1, 3)
-        root.addWidget(splitter, 1)
+        self.cards_flow.addWidget(left_card, 2)
+        self.cards_flow.addWidget(right_card, 3)
+        root.addLayout(self.cards_flow, 1)
 
+        scroll.setWidget(wrap)
+        outer_root.addWidget(scroll)
+        self._scroll = scroll
+        self._wrap = wrap
+        self._apply_responsive_direction(self.width())
         self.refresh_books()
+
+    def _apply_responsive_direction(self, w: int) -> None:
+        if hasattr(self, "cards_flow"):
+            direction = QBoxLayout.Direction.LeftToRight if w >= 780 else QBoxLayout.Direction.TopToBottom
+            if self.cards_flow.direction() != direction:
+                self.cards_flow.setDirection(direction)
+                self.cards_flow.invalidate()
+                if hasattr(self, "_wrap") and self._wrap.layout():
+                    self._wrap.layout().activate()
+                    self._wrap.updateGeometry()
+                if hasattr(self, "_scroll"):
+                    self._scroll.updateGeometry()
+
+    def showEvent(self, event) -> None:
+        super().showEvent(event)
+        self._apply_responsive_direction(self.width())
+
+    def resizeEvent(self, event) -> None:
+        super().resizeEvent(event)
+        self._apply_responsive_direction(event.size().width())
+
+    def cleanup(self) -> None:
+        for t, _ in list(self._threads):
+            try:
+                if t.isRunning():
+                    t.quit()
+                    t.wait(1500)
+            except RuntimeError:
+                pass
+        self._threads.clear()
 
     def refresh_books(self) -> None:
         books = self.study_db.list_books()

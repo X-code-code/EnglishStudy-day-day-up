@@ -13,6 +13,7 @@ from PySide6.QtWidgets import (
     QListView,
     QMessageBox,
     QPushButton,
+    QScrollArea,
     QStackedWidget,
     QStyle,
     QStyledItemDelegate,
@@ -196,63 +197,78 @@ class BooksPageWidget(QWidget):
         list_page = QWidget()
         list_page.setObjectName("MainBg")
         lay = QVBoxLayout(list_page)
-        lay.setContentsMargins(20, 16, 20, 16)
-        lay.setSpacing(12)
+        lay.setContentsMargins(18, 14, 18, 16)
+        lay.setSpacing(10)
 
-        # Top book selector strip
+        # Top book selector header
         strip_hdr = QHBoxLayout()
-        title = QLabel("词书与单词本")
-        title.setStyleSheet("font-size:18px; font-weight:700;")
+        strip_hdr.setSpacing(8)
+        title = QLabel("词书")
+        title.setStyleSheet("font-size:18px; font-weight:700; color:#1C1917;")
         strip_hdr.addWidget(title)
+
+        self.count_lbl = QLabel("共 0 词")
+        self.count_lbl.setStyleSheet("color:#78716C; font-size:12px; padding-top:3px;")
+        strip_hdr.addWidget(self.count_lbl)
         strip_hdr.addStretch()
-        imp_btn = QPushButton("+ 导入单词 / 新建词书")
-        imp_btn.setObjectName("OutlineBtn")
+
+        imp_btn = QPushButton("+ 导入 / 新建")
+        imp_btn.setObjectName("CompactOutlineBtn")
         imp_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         imp_btn.clicked.connect(self._open_import_dialog)
         strip_hdr.addWidget(imp_btn)
         lay.addLayout(strip_hdr)
 
-        self.books_strip = QHBoxLayout()
-        self.books_strip.setSpacing(10)
-        lay.addLayout(self.books_strip)
+        # Horizontally scrollable book cards (prevents cramped truncation on compact windows)
+        books_scroll = QScrollArea()
+        books_scroll.setObjectName("TransparentScroll")
+        books_scroll.setWidgetResizable(True)
+        books_scroll.setFrameShape(QFrame.Shape.NoFrame)
+        books_scroll.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        books_scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAsNeeded)
+        books_scroll.setFixedHeight(74)
 
-        # Toolbar: search + set active + filter pills
+        books_host = QWidget()
+        books_host.setObjectName("MainBg")
+        self.books_strip = QHBoxLayout(books_host)
+        self.books_strip.setContentsMargins(0, 2, 0, 6)
+        self.books_strip.setSpacing(8)
+        books_scroll.setWidget(books_host)
+        lay.addWidget(books_scroll)
+
+        # Toolbar: search + set active
         tb = QHBoxLayout()
-        tb.setSpacing(10)
+        tb.setSpacing(8)
         self.search_input = QLineEdit()
-        self.search_input.setPlaceholderText("🔍 搜索英文单词或中文释义（实时毫秒级检索）...")
+        self.search_input.setPlaceholderText("搜索英文单词或中文释义...")
         self.search_input.textChanged.connect(lambda: self._search_timer.start(150))
         tb.addWidget(self.search_input, 1)
 
-        self.set_active_btn = QPushButton("设为当前主修词书")
-        self.set_active_btn.setObjectName("PrimaryBtn")
+        self.set_active_btn = QPushButton("设为主修")
+        self.set_active_btn.setObjectName("CompactPrimaryBtn")
         self.set_active_btn.setCursor(Qt.CursorShape.PointingHandCursor)
         self.set_active_btn.clicked.connect(self._on_set_active)
         tb.addWidget(self.set_active_btn)
         lay.addLayout(tb)
 
-        # Filter pills
+        # Compact filter pills row
         ft_row = QHBoxLayout()
-        ft_row.setSpacing(8)
+        ft_row.setSpacing(6)
         self._filter_btns: dict[str, QPushButton] = {}
         for fid, flabel in [
             ("all", "全部"),
             ("new", "未学"),
             ("learned", "已学"),
-            ("wrong", "错词本"),
+            ("wrong", "错词"),
             ("starred", "收藏"),
             ("chopped", "已斩"),
         ]:
             b = QPushButton(flabel)
-            b.setObjectName("TabPill")
             b.setCursor(Qt.CursorShape.PointingHandCursor)
             b.clicked.connect(lambda checked=False, key=fid: self._set_filter(key))
             ft_row.addWidget(b)
             self._filter_btns[fid] = b
         ft_row.addStretch()
-        self.count_lbl = QLabel("共 0 词")
-        self.count_lbl.setStyleSheet("color:#64748B; font-size:12px;")
-        ft_row.addWidget(self.count_lbl)
         lay.addLayout(ft_row)
 
         # Virtualized ListView inside rounded card
@@ -320,7 +336,14 @@ class BooksPageWidget(QWidget):
             bid = b["id"]
             is_sel = bid == self._selected_book_id
             is_act = bid == self._active_book_id
-            btn = QPushButton(f"{b['name']}\n{b['learned_count']}/{b['total']} 词" + (" · 主修" if is_act else ""))
+            line1 = b["name"]
+            line2 = f"{b['learned_count']}/{b['total']} 词" + (" · 主修" if is_act else "")
+            btn = QPushButton(f"{line1}\n{line2}")
+            # Guarantee horizontal card fits full title + counter with zero clipping
+            fm = btn.fontMetrics()
+            needed_w = max(fm.horizontalAdvance(line1), fm.horizontalAdvance(line2)) + 36
+            btn.setMinimumWidth(max(122, needed_w))
+            btn.setFixedHeight(56)
             btn.setCursor(Qt.CursorShape.PointingHandCursor)
             btn.setStyleSheet(
                 f"""
@@ -328,7 +351,7 @@ class BooksPageWidget(QWidget):
                     background: {'#EAEFF9' if is_sel else '#FFFFFF'};
                     border: 1.5px solid {'#1D4ED8' if is_sel else '#E8E4DA'};
                     border-radius: 12px;
-                    padding: 8px 14px;
+                    padding: 6px 14px;
                     text-align: left;
                     font-size: 12px;
                     font-weight: {'700' if is_sel else '600'};
@@ -359,10 +382,17 @@ class BooksPageWidget(QWidget):
         self._reload_words()
 
     def _update_filter_pills(self) -> None:
+        active_qss = (
+            "QPushButton { background-color:#1C1917; color:#FFFFFF; border:none; border-radius:12px; "
+            "padding:5px 11px; font-size:12px; font-weight:700; }"
+        )
+        idle_qss = (
+            "QPushButton { background-color:#ECE9E0; color:#57534E; border:none; border-radius:12px; "
+            "padding:5px 11px; font-size:12px; font-weight:600; }"
+            "QPushButton:hover { background-color:#E2DDD1; color:#1C1917; }"
+        )
         for fid, b in self._filter_btns.items():
-            b.setProperty("active", "true" if fid == self._filter else "false")
-            b.style().unpolish(b)
-            b.style().polish(b)
+            b.setStyleSheet(active_qss if fid == self._filter else idle_qss)
 
     def _reload_words(self) -> None:
         # Load up to 4000 rows directly into virtual model — QListView only paints visible ~10 rows!

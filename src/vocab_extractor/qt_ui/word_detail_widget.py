@@ -97,9 +97,9 @@ class WordDetailWidget(QWidget):
         root.setSpacing(0)
 
         scroll = QScrollArea()
+        scroll.setObjectName("MainBgScroll")
         scroll.setWidgetResizable(True)
         scroll.setFrameShape(QFrame.Shape.NoFrame)
-        scroll.setStyleSheet("background: #F4F2EC;")
 
         container = QWidget()
         container.setObjectName("MainBg")

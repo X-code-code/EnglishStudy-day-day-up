@@ -11,6 +11,16 @@ QMainWindow, QWidget#MainBg {
     background-color: #F4F2EC;
 }
 
+QScrollArea#MainBgScroll {
+    background-color: #F4F2EC;
+    border: none;
+}
+
+QScrollArea#TransparentScroll {
+    background-color: transparent;
+    border: none;
+}
+
 /* Minimal Editorial Top Header */
 QFrame#TopNav {
     background-color: #F4F2EC;
@@ -113,6 +123,40 @@ QPushButton#OutlineBtn {
 }
 
 QPushButton#OutlineBtn:hover {
+    background-color: #FAF8F3;
+    border-color: #A8A29E;
+}
+
+QPushButton#CompactPrimaryBtn {
+    background-color: #1D4ED8;
+    color: #FFFFFF;
+    border: none;
+    border-radius: 10px;
+    padding: 7px 14px;
+    font-size: 12px;
+    font-weight: 700;
+}
+
+QPushButton#CompactPrimaryBtn:hover {
+    background-color: #1E40AF;
+}
+
+QPushButton#CompactPrimaryBtn:disabled {
+    background-color: #D6D3CB;
+    color: #FAF9F6;
+}
+
+QPushButton#CompactOutlineBtn {
+    background-color: #FFFFFF;
+    color: #44403C;
+    border: 1px solid #D6D1C7;
+    border-radius: 10px;
+    padding: 6px 12px;
+    font-size: 12px;
+    font-weight: 600;
+}
+
+QPushButton#CompactOutlineBtn:hover {
     background-color: #FAF8F3;
     border-color: #A8A29E;
 }
@@ -278,5 +322,25 @@ QScrollBar::handle:vertical:hover {
 
 QScrollBar::add-line:vertical, QScrollBar::sub-line:vertical {
     height: 0px;
+}
+
+QScrollBar:horizontal {
+    background: transparent;
+    height: 6px;
+    margin: 2px;
+}
+
+QScrollBar::handle:horizontal {
+    background: #D6D1C7;
+    border-radius: 3px;
+    min-width: 28px;
+}
+
+QScrollBar::handle:horizontal:hover {
+    background: #A8A29E;
+}
+
+QScrollBar::add-line:horizontal, QScrollBar::sub-line:horizontal {
+    width: 0px;
 }
 """
