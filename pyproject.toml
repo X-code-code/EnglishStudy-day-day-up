@@ -15,6 +15,7 @@ dependencies = [
 [project.scripts]
 vocab-extract = "vocab_extractor.cli:main"
 vocab-gui = "vocab_extractor.gui:main"
+vocab-app = "vocab_extractor.server:main"
 vocab-setup-dict = "vocab_extractor.ecdict_setup:main"
 
 [build-system]

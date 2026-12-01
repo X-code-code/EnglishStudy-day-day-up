@@ -4,9 +4,17 @@ __pycache__/
 *.pyc
 *.pyo
 data/*.db
+data/*.db-wal
+data/*.db-shm
 data/*.csv
 data/*.zip
+data/audio/
 output/
 *.egg-info/
 dist/
 build/
+TypeWords-master/
+frontend/node_modules/
+frontend/dist/
+frontend/android/
+
