@@ -38,28 +38,53 @@ STUDY_DB_PATH = PROJECT_ROOT / "data" / "study.db"
 _SAFE_WORD_FILE_RE = re.compile(r"[^a-zA-Z0-9_-]+")
 
 
+def _is_private_lan_ip(ip: str) -> bool:
+    parts = ip.split(".")
+    if len(parts) != 4:
+        return False
+    try:
+        a, b = int(parts[0]), int(parts[1])
+    except ValueError:
+        return False
+    if a == 192 and b == 168:
+        return True
+    if a == 10:
+        return True
+    if a == 172 and 16 <= b <= 31:
+        return True
+    return False
+
+
 def get_lan_ip() -> str:
-    """Best-effort detection of the host's LAN IPv4 address for phone sync."""
+    """Best-effort detection of the host's real LAN IPv4 address (skipping VPN/TUN 198.18.x.x)."""
+    # 1. Inspect local interface addresses first so VPN TUN adapters don't shadow Wi-Fi/hotspot IP
+    candidates: list[str] = []
+    try:
+        hostname = socket.gethostname()
+        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
+            ip = info[4][0]
+            if ip and not ip.startswith("127.") and not ip.startswith("169.254."):
+                candidates.append(ip)
+    except Exception:
+        pass
+
+    for ip in candidates:
+        if _is_private_lan_ip(ip):
+            return ip
+
+    # 2. Fallback: outbound UDP probe
     s = socket.socket(socket.AF_INET, socket.SOCK_DGRAM)
     try:
         s.connect(("8.8.8.8", 80))
         ip = s.getsockname()[0]
-        if ip and not ip.startswith("127."):
+        if ip and not ip.startswith("127.") and not ip.startswith("198.18."):
             return ip
     except Exception:
         pass
     finally:
         s.close()
 
-    try:
-        hostname = socket.gethostname()
-        for info in socket.getaddrinfo(hostname, None, socket.AF_INET):
-            ip = info[4][0]
-            if ip and not ip.startswith("127."):
-                return ip
-    except Exception:
-        pass
-    return "127.0.0.1"
+    return candidates[0] if candidates else "127.0.0.1"
 
 
 def _fetch_or_cache_audio(word: str, accent: str) -> Path | None:
@@ -456,6 +481,11 @@ def _open_desktop_window(url: str) -> None:
 
 
 def main(argv: list[str] | None = None) -> int:
+    if hasattr(sys.stdout, "reconfigure"):
+        try:
+            sys.stdout.reconfigure(encoding="utf-8", errors="replace")
+        except Exception:
+            pass
     parser = argparse.ArgumentParser(description="启动专升本提词与类百词斩学习桌面端")
     parser.add_argument("--host", default="0.0.0.0", help="监听地址（默认 0.0.0.0 以支持局域网手机连接）")
     parser.add_argument("--port", type=int, default=8765, help="监听端口（默认 8765）")
